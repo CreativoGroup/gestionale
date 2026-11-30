@@ -4516,6 +4516,8 @@ async function loadRicami(){
       if(!e2){ ricamiState.push(...locali); ricamiLocalWrite([]); }
     } else ricamiLocalWrite([]);
     ricamiSubscribe();
+    /* il catalogo serve per riconoscere le felpe dal codice articolo */
+    loadCatalogoProdotti().then(()=>{ if(currentView==="ricami") renderRicami(); }).catch(()=>{});
   }catch(e){
     RICAMI_DB = false;
     ricamiState = ricamiLocalRead();
@@ -4895,13 +4897,23 @@ function ricOrdiniSelezionabili(selId){
   });
   return list;
 }
+/* Una riga è una felpa se dice "felpa" oppure se contiene un codice del catalogo Action Wear che è una felpa
+   (es. bs334, bsw334). Se il catalogo non è ancora caricato uso i codici BS/BSW come felpe. */
+function ricRigaFelpa(r){
+  const testo = [r.prodotto,r.descrizione,r.sottocategoria].join(" ");
+  if(/felp/i.test(testo)) return true;
+  const codici = (testo.match(/[a-z]{1,6}\d{2,5}[a-z0-9]*/gi)||[]).map(c=>c.toUpperCase());
+  if(catalogoProdotti && catalogoByCode.size) return codici.some(c=>{ const p=catalogoByCode.get(c); return p && p.appCategory==="Felpa"; });
+  return codici.some(c=>/^BSW?\d{3}/.test(c));
+}
 function ricFelpeDaOrdine(o){
   if(!o) return 0;
-  const rr = (o.righe||[]).filter(r=>r && r.categoria==="Ricamo");
-  /* se ci sono righe "Felpa" conto quelle; altrimenti la quantità più alta (spesso c'è una riga per posizione) */
-  const felpe = rr.filter(r=>/felp/i.test([r.prodotto,r.descrizione,r.sottocategoria].join(" ")));
+  const righe = (o.righe||[]).filter(r=>r);
+  /* le felpe si contano su tutte le righe Ricamo e su quelle senza categoria (es. bs334 + bsw334) */
+  const felpe = righe.filter(r=>(r.categoria==="Ricamo" || !r.categoria) && ricRigaFelpa(r));
   if(felpe.length) return felpe.reduce((s,r)=>s+(Number(r.quantita)||0),0);
-  return rr.reduce((m,r)=>Math.max(m, Number(r.quantita)||0),0);
+  /* nessuna felpa riconosciuta: la quantità più alta delle righe Ricamo (spesso c'è una riga per posizione) */
+  return righe.filter(r=>r.categoria==="Ricamo").reduce((m,r)=>Math.max(m, Number(r.quantita)||0),0);
 }
 
 /* ---- Vista elenco ---- */
