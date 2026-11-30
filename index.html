@@ -5117,7 +5117,12 @@ function openRicamo(id){
     </details>
 
     <div class="form-actions" style="margin-top:18px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-      <button class="btn btn-primary" onclick="closeRicamo()">Fatto</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn btn-primary" onclick="closeRicamo()">Fatto</button>
+        ${l.stato!=="Finito"
+          ? `<button class="btn btn-primary" style="background:var(--ok);border-color:var(--ok);font-weight:800;" title="Toglie il lavoro dalla coda dei ricami: i lavori dopo salgono e le date si ricalcolano" onclick="ricLavoroTerminato('${l.id}')">✓ LAVORO TERMINATO</button>`
+          : `<button class="btn btn-outline" title="Rimette il lavoro in fondo alla coda dei ricami" onclick="ricRimettiInCoda('${l.id}')">↩ Rimetti in coda</button>`}
+      </div>
       <button class="btn btn-outline" style="color:var(--danger);" onclick="deleteRicamo('${l.id}')">Elimina lavoro</button>
     </div>`;
   document.getElementById("modalBackdrop").classList.add("open");
@@ -5125,6 +5130,32 @@ function openRicamo(id){
   ricStartTick();
 }
 function closeRicamo(){ ricamiOpenId = null; closeModal(); }
+/* LAVORO TERMINATO: il lavoro esce dalla coda dei ricami (resta tra i «Finiti», l'ordine non viene toccato).
+   Le macchine ancora avviate vengono fermate e i lavori dopo salgono di un posto. */
+async function ricLavoroTerminato(id){
+  const l = ricamiFind(id); if(!l) return;
+  const ora = new Date().toISOString();
+  (l.ricami||[]).forEach(r=>{ const s = ricInCorso(r); if(s) s.fine = ora; });
+  l.stato = "Finito";
+  l.terminatoIl = ora;
+  delete l.posizioneCoda;
+  await saveRicamo(l);
+  /* rinumera la coda che resta, così i lavori dopo salgono di un posto */
+  const cambiati = [];
+  ricCoda().forEach((x,i)=>{ if(ricNum(x.posizioneCoda)>0 && ricNum(x.posizioneCoda)!==i+1){ x.posizioneCoda = i+1; cambiati.push(x); } });
+  for(const x of cambiati) await saveRicamo(x);
+  closeRicamo();
+  showToast("Lavoro terminato: tolto dalla coda dei ricami");
+}
+async function ricRimettiInCoda(id){
+  const l = ricamiFind(id); if(!l) return;
+  l.stato = "Da fare";
+  delete l.terminatoIl;
+  l.posizioneCoda = ricCoda().filter(x=>x.id!==id).length + 1;
+  await saveRicamo(l);
+  openRicamo(id);
+  showToast("Lavoro rimesso in coda");
+}
 function ricRefreshCalc(id){
   const l = ricamiFind(id); if(!l) return;
   const now = Date.now();
