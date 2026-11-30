@@ -4761,11 +4761,14 @@ function ricSetInizioOrdine(id, date){
 }
 /* Mette un lavoro in coda sugli operatori: Daniele (SWF) e Francess (nomi) lavorano in contemporanea,
    ognuno con il proprio orario, e ogni lavoro parte quando l'operatore ha finito quelli prima. */
-function ricPianificaLavoro(l, cursori, now){
+function ricPianificaLavoro(l, cursori, now, fattoAuto=null){
   const imp = ricImp(l);
   const swfOp = imp.swfOp||"Daniele", broOp = imp.broOp||"Francess";
   let swfMin=0, broMin=0;
   (l.ricami||[]).forEach(r=>{ const m=ricRimanente(l, r); if(r.macchina==="Brother") broMin+=m; else swfMin+=m; });
+  /* lavoro già fatto "in automatico" (nessuno ha premuto ▶ Avvia, ma i ragazzi nei loro orari ci hanno lavorato) */
+  const autoSwf = fattoAuto ? Math.min(swfMin, fattoAuto.swf||0) : 0, autoBro = fattoAuto ? Math.min(broMin, fattoAuto.bro||0) : 0;
+  swfMin -= autoSwf; broMin -= autoBro;
   const ini = ricInizioMs(l);
   const minStart = (ini && ini>now) ? ini : now;
   const parte = (op, minuti) => {
@@ -4780,13 +4783,70 @@ function ricPianificaLavoro(l, cursori, now){
   const swf = parte(swfOp, swfMin), bro = parte(broOp, broMin);
   const parti = [swf, bro].filter(x=>x.minuti>0);
   const manca = parti.some(x=>!x.fine);
-  const fine = !parti.length ? (ricAvviato(l)?new Date(now):null) : manca ? null : new Date(Math.max(...parti.map(x=>x.fine.getTime())));
-  return {swf, bro, fine, manca, rimanente: swfMin+broMin, inizio: parti.length?Math.min(...parti.map(x=>x.inizio)):now};
+  const auto = autoSwf+autoBro;
+  const fine = !parti.length ? ((ricAvviato(l)||auto>0)?new Date(now):null) : manca ? null : new Date(Math.max(...parti.map(x=>x.fine.getTime())));
+  /* margine per gli imprevisti: un giorno lavorativo in più (con l'orario di chi finisce per ultimo) */
+  const ultimo = parti.length && !manca ? parti.reduce((a,b)=>b.fine.getTime()>a.fine.getTime()?b:a) : null;
+  const fineMargine = fine ? ricPiuGiornoLavorativo(fine, ricOrarioOp(imp, ultimo ? ultimo.op : swfOp)) : null;
+  return {swf, bro, fine, fineMargine, manca, auto, rimanente: swfMin+broMin, inizio: parti.length?Math.min(...parti.map(x=>x.inizio)):now};
+}
+/* La stessa ora del giorno lavorativo successivo (il primo giorno dopo in cui la persona ha un orario) */
+function ricPiuGiornoLavorativo(d, orario){
+  if(!d) return null;
+  for(let i=1;i<=14;i++){
+    const day = new Date(d.getFullYear(), d.getMonth(), d.getDate()+i);
+    const fasce = ricFasce(orario[day.getDay()]); if(!fasce.length) continue;
+    let min = d.getHours()*60+d.getMinutes();
+    min = Math.max(fasce[0][0], Math.min(fasce[fasce.length-1][1], min));
+    return new Date(day.getTime()+min*60000);
+  }
+  return new Date(d.getTime()+86400000);
+}
+/* Da quando il gestionale fa avanzare la coda da solo, anche senza ▶ Avvia */
+const RICAMI_AUTO_DAL = Date.parse("2026-11-30T00:00:00");
+/* Avanzamento automatico: si suppone che Daniele (SWF) e Francess (nomi), nei loro orari di lavoro, lavorino
+   i lavori in coda uno dopo l'altro. Si riparte dall'ultima cosa registrata davvero (▶ Avvia, ■ Fine, pezzi fatti
+   scritti a mano, LAVORO TERMINATO); se una macchina è avviata conta solo il tempo vero. */
+function ricAutoAvanzamento(coda, now){
+  const out = {};
+  const imp0 = ricImp();
+  [["swf", r=>r.macchina!=="Brother", imp0.swfOp||"Daniele"], ["bro", r=>r.macchina==="Brother", imp0.broOp||"Francess"]].forEach(([k, suMacchina, op])=>{
+    let ancora = RICAMI_AUTO_DAL, inMacchina = false;
+    ricamiState.forEach(l=>{
+      const righe = (l.ricami||[]).filter(suMacchina); if(!righe.length) return;
+      const ev = [Date.parse(l.terminatoIl)||0];
+      righe.forEach(r=>{
+        (r.sessioni||[]).forEach(x=>{ ev.push(Date.parse(x.inizio)||0, Date.parse(x.fine)||0); if(x.inizio && !x.fine && l.stato!=="Finito") inMacchina = true; });
+        if(r.fattiManuale) ev.push(Date.parse(r.fattiManuale.il)||0);
+      });
+      ev.forEach(t=>{ if(t && t<=now && t>ancora) ancora = t; });
+    });
+    if(inMacchina) return;
+    let t = ancora;
+    for(const l of coda){
+      if(ricAvviato(l)) continue;
+      const righe = (l.ricami||[]).filter(suMacchina);
+      const m = righe.reduce((s,r)=>s+ricRimanente(l, r), 0);
+      if(!(m>0)) continue;
+      const start = Math.max(t, ricInizioMs(l)||0);
+      if(start>=now) break;
+      const orario = ricOrarioOp(ricImp(l), op);
+      const disp = ricMinutiInOrario(start, now, orario);
+      out[l.id] = out[l.id] || {swf:0, bro:0};
+      if(disp>=m){
+        out[l.id][k] = m;
+        const f = ricFinePrevista(start, m, orario).fine; if(!f) break;
+        t = f.getTime();
+      } else { out[l.id][k] = disp; break; }
+    }
+  });
+  return out;
 }
 function ricPiano(){
   const now = Math.ceil(Date.now()/60000)*60000, cursori = {}, map = {};
-  ricCoda().forEach((l,i)=>{ map[l.id] = Object.assign(ricPianificaLavoro(l, cursori, now), {posto:i+1}); });
-  return {map, cursori, now};
+  const coda = ricCoda(), auto = ricAutoAvanzamento(coda, now);
+  coda.forEach((l,i)=>{ map[l.id] = Object.assign(ricPianificaLavoro(l, cursori, now, auto[l.id]), {posto:i+1}); });
+  return {map, cursori, now, auto};
 }
 /* Se oggi arrivasse un nuovo reparto con N felpe (punti di partenza), quando sarebbe pronto? */
 function ricSimulaNuovo(felpe){
@@ -4950,11 +5010,11 @@ function renderRicami(){
     <div class="card" style="margin-bottom:16px;display:flex;flex-wrap:wrap;gap:18px;align-items:center;justify-content:space-between;">
       <div style="display:flex;gap:22px;flex-wrap:wrap;">
         <div><div style="font-size:12px;color:var(--muted);">Lavori attivi da fare</div><div style="font-size:22px;font-weight:800;">${all.filter(l=>l.stato!=="Finito").length}</div></div>
-        ${(()=>{ const fini = Object.values(ricPianoCorrente.map).map(x=>x.fine).filter(Boolean);
+        ${(()=>{ const fini = Object.values(ricPianoCorrente.map).map(x=>x.fineMargine).filter(Boolean);
           const ultimo = fini.length ? new Date(Math.max(...fini.map(d=>d.getTime()))) : null;
           const c = ricPianoCorrente.cursori, imp = ricImp();
           const libero = op => c[op] ? fmtRicData(new Date(c[op])) : "subito";
-          return `<div><div style="font-size:12px;color:var(--muted);">Fine prevista dell'ultimo lavoro</div><div style="font-size:22px;font-weight:800;color:var(--accent);">${ultimo?fmtRicData(ultimo):"—"}</div>
+          return `<div><div style="font-size:12px;color:var(--muted);">Fine prevista dell'ultimo lavoro (con 1 giorno di margine)</div><div style="font-size:22px;font-weight:800;color:var(--accent);">${ultimo?fmtRicData(ultimo):"—"}</div>
             <div style="font-size:11.5px;color:var(--muted);max-width:340px;">Un nuovo lavoro entra in macchina: SWF (${escapeHtml(imp.swfOp)}) ${libero(imp.swfOp)} · nomi (${escapeHtml(imp.broOp)}) ${libero(imp.broOp)}</div></div>`; })()}
         <div><div style="font-size:12px;color:var(--muted);">Ricami in macchina ora</div><div style="font-size:22px;font-weight:800;">${inCorso}</div></div>
         <div><div style="font-size:12px;color:var(--muted);">Scostamento medio sui lavori finiti</div><div style="font-size:22px;font-weight:800;">${media===null?"—":`<span style="color:${media<=10?"var(--ok)":media<=25?"var(--warn)":"var(--danger)"}">${media>=0?"+":"−"}${Math.abs(Math.round(media))}%</span>`}</div>
@@ -4973,7 +5033,7 @@ function renderRicami(){
         <input type="number" min="1" value="${ricSimFelpe}" style="width:80px;" oninput="ricSimFelpe=Math.max(1,Math.round(ricNum(this.value,20)));ricAggiornaSim()"> felpe
         (cuore, nomi e retro) → <span id="ric-sim"></span>
       </div>
-      <div style="font-size:11.5px;color:var(--muted);margin-top:6px;">Tiene conto dei lavori già in coda, degli orari di Daniele e Francess e dei punti di partenza (cuore ${fmtRicNum(ricImp().puntiCuore)}, nomi ${fmtRicNum(ricImp().puntiDestra)}, retro ${fmtRicNum(ricImp().puntiRetro)}). Aggiungi qualche giorno di margine per pulizia e imprevisti.</div>
+      <div style="font-size:11.5px;color:var(--muted);margin-top:6px;">Tiene conto dei lavori già in coda, degli orari di Daniele e Francess e dei punti di partenza (cuore ${fmtRicNum(ricImp().puntiCuore)}, nomi ${fmtRicNum(ricImp().puntiDestra)}, retro ${fmtRicNum(ricImp().puntiRetro)}). La data comprende già 1 giorno lavorativo di margine per gli imprevisti. Anche se nessuno preme ▶ Avvia, la coda avanza da sola negli orari di lavoro.</div>
     </div>
     ${list.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;">${list.map(ricCardHtml).join("")}</div>`
       : `<div class="card"><p class="empty">${ricamiFilter==="finiti"?"Nessun lavoro finito.":"Nessun lavoro di ricamo in programma. Premi «+ Nuovo lavoro ricamo»."}</p></div>`}
@@ -4984,7 +5044,7 @@ function renderRicami(){
 function ricAggiornaSim(){
   const el = document.getElementById("ric-sim"); if(!el) return;
   const r = ricSimulaNuovo(ricSimFelpe);
-  el.innerHTML = r.fine ? `pronto indicativamente <b style="color:var(--accent);">${ricDataBreve(r.fine)}</b> <span style="color:var(--muted);font-size:13px;">(${fmtRicMin(r.rimanente)} di macchina)</span>` : "—";
+  el.innerHTML = r.fine ? `pronto indicativamente <b style="color:var(--accent);">${ricDataBreve(r.fineMargine||r.fine)}</b> <span style="color:var(--muted);font-size:13px;">(${fmtRicMin(r.rimanente)} di macchina)</span>` : "—";
 }
 function ricCardHtml(l){
   const t = ricTotali(l);
@@ -5005,13 +5065,16 @@ function ricCardHtml(l){
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;font-size:12.5px;">
       <div><div style="color:var(--muted);">Previsto</div><b>${fmtRicMin(t.previsto)}</b></div>
-      <div><div style="color:var(--muted);">Reale</div>${ricAvviato(l)?`<b data-ric-reale="${l.id}">${fmtRicMin(t.reale)}</b>`:`<span style="color:var(--muted);font-size:11.5px;" title="Il tempo reale parte quando nella scheda del lavoro si preme ▶ Avvia su un ricamo">non avviato<br>(▶ Avvia)</span>`}</div>
+      <div><div style="color:var(--muted);">Reale</div>${(()=>{ const pa = ricPianoCorrente && ricPianoCorrente.map[l.id]; const au = pa ? pa.auto||0 : 0;
+        if(ricAvviato(l) || !(au>0)) return `<b data-ric-reale="${l.id}">${fmtRicMin(t.reale)}</b>`;
+        return `<b title="Nessuno ha premuto ▶ Avvia: tempo stimato con gli orari dei ragazzi">≈ ${fmtRicMin(au)}</b><div style="font-size:10.5px;color:var(--muted);">stima automatica</div>`; })()}</div>
       <div><div style="color:var(--muted);">Differenza</div>${ricScostHtml(t.prevFatti, t.realeFatti)}</div>
     </div>
     ${(()=>{ const pl = l.stato!=="Finito" && ricPianoCorrente ? ricPianoCorrente.map[l.id] : null; if(!pl) return "";
       return `<div style="margin-top:10px;padding:8px 10px;border-radius:10px;background:#EEF6F8;font-size:12.5px;line-height:1.5;">
-        <div>N. ${ricPostoInput(l, pl.posto)} in coda${ricAvviato(l)?" · avviato":` · si parte ${fmtRicData(new Date(pl.inizio))}`}</div>
+        <div>N. ${ricPostoInput(l, pl.posto)} in coda${ricAvviato(l)?" · avviato":pl.auto>0?" · in lavorazione (stima)":` · si parte ${fmtRicData(new Date(pl.inizio))}`}</div>
         <div>Fine prevista: <b style="font-size:13.5px;">${pl.fine?fmtRicData(pl.fine):"—"}</b></div>
+        ${pl.fineMargine?`<div>Con 1 giorno di margine: <b style="font-size:13.5px;color:var(--accent);">${fmtRicData(pl.fineMargine)}</b></div>`:""}
         ${t.stima?`<div style="color:var(--muted);font-size:11.5px;">con i punti di partenza (stima)</div>`:""}
       </div>`; })()}
     ${ricAvviato(l)?`<div style="margin-top:8px;font-size:12px;"><span style="color:var(--muted);">Fatti (stima):</span> ${(l.ricami||[]).map(r=>{ const f=ricFatti(l,r); return `${escapeHtml(r.posizione||"")} <b>${f.fatti}/${f.tot}</b>${ricInCorso(r)?` <span style="color:var(--accent);">●</span>`:""}`; }).join(" · ")}</div>`:""}
@@ -5210,7 +5273,8 @@ function ricRefreshCalc(id){
         ${riga(d.swf, "SWF, ricami uguali")}
         ${riga(d.bro, d.swf.op===d.bro.op ? "Brother, nomi (dopo la SWF)" : "Brother, nomi")}
         ${!(d.rimanente>0)?`<div>Tutti i ricami sono stati chiusi con ■ Fine: puoi mettere lo stato su «Finito».</div>`:""}
-        <div style="margin-top:4px;font-size:15px;">Lavoro finito: <b>${d.fine?fmtRicData(d.fine):"—"}</b>${t.stima?` <span style="font-size:12px;color:var(--muted);">(con i punti di partenza)</span>`:""}</div>
+        ${d.auto>0?`<div>Nessuno ha premuto ▶ Avvia: si stima che ci abbiano già lavorato <b>${fmtRicMin(d.auto)}</b> (negli orari dei ragazzi).</div>`:""}
+        <div style="margin-top:4px;font-size:15px;">Lavoro finito: <b>${d.fine?fmtRicData(d.fine):"—"}</b>${d.fineMargine?` · con 1 giorno di margine: <b style="color:var(--accent);">${fmtRicData(d.fineMargine)}</b>`:""}${t.stima?` <span style="font-size:12px;color:var(--muted);">(con i punti di partenza)</span>`:""}</div>
       </div>`; })()}`;
 }
 function ricSet(id, campo, val, rerender=false, soloCalcolo=false){
