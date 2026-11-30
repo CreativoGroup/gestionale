@@ -4481,8 +4481,8 @@ grant select, insert, update, delete on public.ricami_lavori to authenticated;
 alter publication supabase_realtime add table public.ricami_lavori;`;
 const RICAMI_GIORNI = [[1,"Lunedì"],[2,"Martedì"],[3,"Mercoledì"],[4,"Giovedì"],[5,"Venerdì"],[6,"Sabato"]];
 const RICAMI_ORARI_BASE = {
-  Daniele:  {1:"9:30-13:30, 15:00-19:00", 2:"9:30-13:30, 15:00-19:00", 3:"9:30-13:30, 15:00-19:00", 4:"9:30-13:30, 15:00-19:00", 5:"9:30-13:30, 15:00-19:00", 6:""},
-  Francess: {1:"14:00-19:00", 2:"9:30-13:00, 14:00-19:00", 3:"14:00-19:00", 4:"14:00-19:00", 5:"9:30-13:00, 14:00-19:00", 6:""}
+  Daniele:  {1:"10:00-13:30, 15:00-19:00", 2:"10:00-13:30, 15:00-19:00", 3:"10:00-13:30, 15:00-19:00", 4:"10:00-13:30, 15:00-19:00", 5:"10:00-13:30, 15:00-19:00", 6:""},
+  Francess: {1:"14:00-19:00", 2:"9:30-13:30, 14:00-19:00", 3:"14:00-19:00", 4:"14:00-19:00", 5:"9:30-13:30, 14:00-19:00", 6:""}
 };
 const RICAMI_ORARIO_GENERICO = {1:"9:00-13:00, 14:00-18:00", 2:"9:00-13:00, 14:00-18:00", 3:"9:00-13:00, 14:00-18:00", 4:"9:00-13:00, 14:00-18:00", 5:"9:00-13:00, 14:00-18:00", 6:""};
 const RICAMI_DEFAULTS = {swfVel:500, swfTeste:4, brotherVel:500, brotherNum:3, cambioMin:0, swfOp:"Daniele", broOp:"Francess", orari:RICAMI_ORARI_BASE, puntiCuore:10000, puntiDestra:8000, puntiRetro:20000};
@@ -4632,7 +4632,8 @@ function copyRicamiSql(){
 /* ---- Calcoli ---- */
 function ricImp(l){ return Object.assign({}, l ? RICAMI_DEFAULTS : ricImpPredefinite(), (l&&l.impostazioni)||{}); }
 /* ---- Orari di lavoro: quanto dura davvero il lavoro e quando finisce ---- */
-function ricOrarioOp(imp, op){ return Object.assign({}, RICAMI_ORARI_BASE[op]||RICAMI_ORARIO_GENERICO, ((imp.orari||{})[op])||{}); }
+/* gli orari salvati prima del 30/11/2026 (versione vecchia) non valgono più: si usano quelli nuovi di Daniele e Francess */
+function ricOrarioOp(imp, op){ return Object.assign({}, RICAMI_ORARI_BASE[op]||RICAMI_ORARIO_GENERICO, (imp.orariV===2 ? (imp.orari||{})[op] : null)||{}); }
 /* "9:30-13:30, 15:00-19:00" → [[570,810],[900,1140]] (minuti dalla mezzanotte) */
 function ricFasce(txt){
   return String(txt||"").split(/[,;]+/).map(x=>{
@@ -4769,8 +4770,8 @@ function ricPianificaLavoro(l, cursori, now, fattoAuto=null){
   /* lavoro già fatto "in automatico" (nessuno ha premuto ▶ Avvia, ma i ragazzi nei loro orari ci hanno lavorato) */
   const autoSwf = fattoAuto ? Math.min(swfMin, fattoAuto.swf||0) : 0, autoBro = fattoAuto ? Math.min(broMin, fattoAuto.bro||0) : 0;
   swfMin -= autoSwf; broMin -= autoBro;
-  const ini = ricInizioMs(l);
-  const minStart = (ini && ini>now) ? ini : now;
+  /* la coda parte da adesso: ogni lavoro entra in macchina appena chi lo fa ha finito quelli prima */
+  const minStart = now;
   const parte = (op, minuti) => {
     const inizio = Math.max(cursori[op]||now, minStart);
     if(!(minuti>0)) return {op, minuti:0, inizio, fine:null, giorni:0};
@@ -4803,7 +4804,7 @@ function ricPiuGiornoLavorativo(d, orario){
   return new Date(d.getTime()+86400000);
 }
 /* Da quando il gestionale fa avanzare la coda da solo, anche senza ▶ Avvia */
-const RICAMI_AUTO_DAL = Date.parse("2026-11-30T00:00:00");
+const RICAMI_AUTO_DAL = Date.parse("2026-11-30T13:00:00");
 /* Avanzamento automatico: si suppone che Daniele (SWF) e Francess (nomi), nei loro orari di lavoro, lavorino
    i lavori in coda uno dopo l'altro. Si riparte dall'ultima cosa registrata davvero (▶ Avvia, ■ Fine, pezzi fatti
    scritti a mano, LAVORO TERMINATO); se una macchina è avviata conta solo il tempo vero. */
@@ -4828,7 +4829,7 @@ function ricAutoAvanzamento(coda, now){
       const righe = (l.ricami||[]).filter(suMacchina);
       const m = righe.reduce((s,r)=>s+ricRimanente(l, r), 0);
       if(!(m>0)) continue;
-      const start = Math.max(t, ricInizioMs(l)||0);
+      const start = t;
       if(start>=now) break;
       const orario = ricOrarioOp(ricImp(l), op);
       const disp = ricMinutiInOrario(start, now, orario);
@@ -5150,7 +5151,7 @@ function openRicamo(id){
         ${l.orderId&&!l.numFelpeManuale?`<div style="font-size:11px;color:var(--muted);">preso dall'ordine</div>`:l.orderId?`<a href="#" style="font-size:11px;" onclick="event.preventDefault();ricSet('${l.id}','numFelpeManuale',false,true)">riprendi dall'ordine</a>`:""}</div>
       <div class="field"><label>Operatore</label><select onchange="ricSet('${l.id}','operatore',this.value)"><option value="">— scegli —</option>${WORKERS.map(w=>`<option ${w===l.operatore?"selected":""}>${w}</option>`).join("")}</select></div>
       ${o ? `<div class="field"><label>Inizio lavoro</label><input type="date" value="${escapeHtml(ricInizioOrdine(l))}" onchange="ricSetInizioOrdine('${l.id}',this.value)">
-          <div style="font-size:11px;color:var(--muted);">${getWorkStartMeta(o)?.date ? "uguale alla scheda di lavoro (cambia anche lì)" : "calcolata dalla scheda di lavoro (cambia anche lì)"}</div></div>`
+          <div style="font-size:11px;color:var(--muted);">${getWorkStartMeta(o)?.date ? "uguale alla scheda di lavoro (cambia anche lì)" : "calcolata dalla scheda di lavoro (cambia anche lì)"} · non sposta la coda dei ricami, che parte da adesso</div></div>`
         : `<div class="field"><label>Inizio previsto</label><input type="datetime-local" value="${escapeHtml(l.inizioPrevisto||"")}" onchange="ricSet('${l.id}','inizioPrevisto',this.value)"></div>`}
       <div class="field"><label>Stato</label><select onchange="ricSet('${l.id}','stato',this.value)">${RICAMI_STATI.map(s=>`<option ${s===(l.stato||"Da fare")?"selected":""}>${s}</option>`).join("")}</select></div>
     </div>
@@ -5302,7 +5303,9 @@ function ricSetOrario(id, op, giorno, val){
   const imp = ricImp(l);
   const orari = JSON.parse(JSON.stringify(imp.orari||{}));
   orari[op] = Object.assign({}, ricOrarioOp(imp, op), {[giorno]: String(val||"").trim()});
-  l.impostazioni = Object.assign({}, imp, {orari});
+  /* orari tenuti solo per chi li ha cambiati in questo lavoro: gli altri seguono quelli predefiniti */
+  Object.keys(orari).forEach(k=>{ if(k!==op && !(imp.orariV===2)) delete orari[k]; });
+  l.impostazioni = Object.assign({}, imp, {orari, orariV:2});
   ricImpRicorda(l.impostazioni); saveRicamo(l); ricRefreshCalc(id);
 }
 function ricSetRiga(id, rid, campo, val, soloCalcolo=false, rerender=false){
