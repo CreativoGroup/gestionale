@@ -5005,7 +5005,7 @@ function ricCardHtml(l){
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;font-size:12.5px;">
       <div><div style="color:var(--muted);">Previsto</div><b>${fmtRicMin(t.previsto)}</b></div>
-      <div><div style="color:var(--muted);">Reale</div><b data-ric-reale="${l.id}">${fmtRicMin(t.reale)}</b></div>
+      <div><div style="color:var(--muted);">Reale</div>${ricAvviato(l)?`<b data-ric-reale="${l.id}">${fmtRicMin(t.reale)}</b>`:`<span style="color:var(--muted);font-size:11.5px;" title="Il tempo reale parte quando nella scheda del lavoro si preme ▶ Avvia su un ricamo">non avviato<br>(▶ Avvia)</span>`}</div>
       <div><div style="color:var(--muted);">Differenza</div>${ricScostHtml(t.prevFatti, t.realeFatti)}</div>
     </div>
     ${(()=>{ const pl = l.stato!=="Finito" && ricPianoCorrente ? ricPianoCorrente.map[l.id] : null; if(!pl) return "";
