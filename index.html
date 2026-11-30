@@ -4897,14 +4897,20 @@ function ricOrdiniSelezionabili(selId){
   });
   return list;
 }
-/* Una riga è una felpa se dice "felpa" oppure se contiene un codice del catalogo Action Wear che è una felpa
-   (es. bs334, bsw334). Se il catalogo non è ancora caricato uso i codici BS/BSW come felpe. */
+/* Una riga è una felpa (o una giacca, che si conta come felpa) se lo dice nel testo oppure se contiene un codice
+   del catalogo Action Wear di una felpa o giacca (es. bs334, bsw334, rer902x). Le varianti di codice non presenti
+   nel catalogo (rer902x) si riconoscono dalla radice (rer902). Senza catalogo uso i codici BS/BSW/RER. */
+function ricProdottoFelpa(p){ return !!p && (p.appCategory==="Felpa" || p.category==="Giacca"); }
 function ricRigaFelpa(r){
   const testo = [r.prodotto,r.descrizione,r.sottocategoria].join(" ");
-  if(/felp/i.test(testo)) return true;
+  if(/felp|giacc|giubb|gilet|jacket|softshell|pile\b/i.test(testo)) return true;
   const codici = (testo.match(/[a-z]{1,6}\d{2,5}[a-z0-9]*/gi)||[]).map(c=>c.toUpperCase());
-  if(catalogoProdotti && catalogoByCode.size) return codici.some(c=>{ const p=catalogoByCode.get(c); return p && p.appCategory==="Felpa"; });
-  return codici.some(c=>/^BSW?\d{3}/.test(c));
+  if(catalogoProdotti && catalogoByCode.size) return codici.some(c=>{
+    if(catalogoByCode.has(c)) return ricProdottoFelpa(catalogoByCode.get(c));
+    const radice = c.replace(/[A-Z]+$/,"");
+    return radice.length>=4 && radice!==c && catalogoProdotti.some(p=>String(p.code||"").toUpperCase().startsWith(radice) && ricProdottoFelpa(p));
+  });
+  return codici.some(c=>/^(BSW?|RER)\d{2,3}/.test(c));
 }
 function ricFelpeDaOrdine(o){
   if(!o) return 0;
