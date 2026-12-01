@@ -7025,7 +7025,8 @@ function leadLinkSearch(id){
     list=(state.clients||[]).filter(c=>{
       const hay=clientSearchNorm([clientDisplayName(c),c.ragioneSociale,c.nomeCommerciale,c.refNome,c.refCognome,c.nome,c.cognome,c.telefono,c.email].join(" "));
       return n.split(/\s+/).every(t=>hay.includes(t));
-    }).sort((a,b)=>clientDisplayName(a).localeCompare(clientDisplayName(b),"it")).slice(0,30);
+    });
+    list=sortClientsByLastOrder(list).slice(0,30);
   }else{
     list=leadLinkSuggestions(l).slice(0,8);
     title=list.length?`<div class="helptext" style="margin-bottom:6px;">Clienti suggeriti per questa richiesta:</div>`:`<div class="helptext">Scrivi qui sopra per cercare il cliente.</div>`;
@@ -8398,7 +8399,7 @@ function createOrderFromInstagram(id){
 function igPickClient(id,then,q){
   const g=igGroups().find(x=>x.id===id); if(!g) return;
   const qq=String(q||"").trim().toLowerCase();
-  const list=state.clients.filter(c=>!qq||clientDisplayName(c).toLowerCase().includes(qq)).sort((a,b)=>clientDisplayName(a).localeCompare(clientDisplayName(b),"it")).slice(0,30);
+  const list=sortClientsByLastOrder(state.clients.filter(c=>!qq||clientDisplayName(c).toLowerCase().includes(qq))).slice(0,30);
   document.getElementById("modalBody").innerHTML=`
     <button class="close-x" onclick="closeModal()">×</button>
     <h2 style="margin-bottom:6px;">Chi è ${escapeHtml(igTitle(g))}?</h2>
@@ -9885,7 +9886,7 @@ function updateGlobalClientSuggestions(value){
   const q = v.toLowerCase();
   const qCompact = q.replace(/[^a-z0-9àèéìòù]/gi, "");
   const qDigits = q.replace(/\D/g, "");
-  const matches = state.clients.filter(c=>{
+  let matches = state.clients.filter(c=>{
     const display = clientDisplayName(c).toLowerCase();
     const nome = (c.nome||c.refNome||"").toLowerCase();
     const cognome = (c.cognome||c.refCognome||"").toLowerCase();
@@ -9901,7 +9902,8 @@ function updateGlobalClientSuggestions(value){
     return searchable.includes(q) ||
       searchable.replace(/[^a-z0-9àèéìòù]/gi, "").includes(qCompact) ||
       (qDigits.length >= 2 && telefonoDigits.includes(qDigits));
-  }).slice(0,10);
+  });
+  matches = sortClientsByLastOrder(matches).slice(0,10);
   globalSearchMap = {};
   matches.forEach(c => { globalSearchMap[c.id] = c; });
   dd.innerHTML = matches.length
@@ -10147,7 +10149,7 @@ function renderClienti(){
       <h3 style="margin-top:0;">Anagrafica clienti</h3>
       <div class="filters" style="flex:1;">
         <input id="clientiSearchInput" class="inline" style="min-width:220px;" list="clienti-suggerimenti" placeholder="Cerca cliente, città, P.IVA…" value="${f.search}" oninput="clientiFilters.search=this.value; rerenderKeepingFocus(renderClienti);">
-        <datalist id="clienti-suggerimenti">${state.clients.map(c=>`<option value="${escapeHtml(clientDisplayName(c))}">`).join("")}</datalist>
+        <datalist id="clienti-suggerimenti">${sortClientsByLastOrder(state.clients).map(c=>`<option value="${escapeHtml(clientDisplayName(c))}">`).join("")}</datalist>
         <select class="inline" onchange="clientiFilters.tipo=this.value; renderClienti();"><option value="">Tutti i tipi</option>${CLIENT_TYPES.map(t=>`<option ${t===f.tipo?'selected':''}>${t}</option>`).join("")}</select>
         <select class="inline" onchange="clientiFilters.settore=this.value; renderClienti();"><option value="">Tutti i settori Business</option>${SETTORI.map(s=>`<option ${s===f.settore?'selected':''}>${s}</option>`).join("")}</select>
         <input id="clientiFatturatoMinInput" class="inline" style="width:150px;" type="number" min="0" placeholder="Fatturato minimo €" value="${f.fatturatoMin}" oninput="clientiFilters.fatturatoMin=this.value; rerenderKeepingFocus(renderClienti);">
@@ -10636,6 +10638,12 @@ function clientOptions(selected, withNew){
   return placeholder + `<option value="__new__">+ Nuovo cliente…</option>` + opts;
 }
 function clientSearchNorm(x){ return String(x||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim(); }
+/* Ordina i clienti mettendo per primi quelli con l'ordine più recente; chi non ha ordini va in fondo (in ordine alfabetico). */
+function sortClientsByLastOrder(list){
+  const last={};
+  (state.orders||[]).forEach(o=>{ if(!o||!o.clientId) return; const d=String(o.createdAt||o.dataConsegna||""); if(d && (!last[o.clientId]||d>last[o.clientId])) last[o.clientId]=d; });
+  return list.slice().sort((a,b)=>{ const da=last[a.id]||"", db=last[b.id]||""; if(da!==db) return da<db?1:-1; return clientDisplayName(a).localeCompare(clientDisplayName(b),"it"); });
+}
 function orderClientSearch(q, keep){
   const sel=document.getElementById("of-cliente"), box=document.getElementById("of-cliente-results");
   if(!sel||!box) return;
@@ -10643,10 +10651,11 @@ function orderClientSearch(q, keep){
   if(keep && sel.value){ return; }
   sel.value=""; onClientSelectChange(sel,"of-newclient");
   const n=clientSearchNorm(q);
-  const list = n ? state.clients.filter(c=>{
+  const trovati = n ? state.clients.filter(c=>{
     const hay=clientSearchNorm([clientDisplayName(c),c.ragioneSociale,c.nomeCommerciale,c.refNome,c.refCognome,c.nome,c.cognome,c.telefono,c.email].join(" "));
     return n.split(/\s+/).every(t=>hay.includes(t));
-  }).slice(0,8) : [];
+  }) : [];
+  const list = sortClientsByLastOrder(trovati).slice(0,8);
   const nuovo = n ? `<div class="client-pick client-pick-new" onmousedown="event.preventDefault();orderClientNew()">+ Nuovo cliente “${escapeHtml(String(q).trim())}”</div>` : "";
   box.innerHTML = list.map(c=>`<div class="client-pick" onmousedown="event.preventDefault();orderClientPick('${c.id}')"><b>${escapeHtml(clientDisplayName(c))}</b>${c.telefono?` <small>${escapeHtml(c.telefono)}</small>`:""}</div>`).join("") + nuovo;
 }
@@ -15042,7 +15051,7 @@ function renderChangeOrderClientList(orderId){
   const n=clientSearchNorm(document.getElementById("chg-client-q")?.value||"");
   if(!n){ box.innerHTML=""; return; }
   const o=findItem('orders',orderId);
-  const list=state.clients.filter(c=>c.id!==o?.clientId && n.split(/\s+/).every(t=>clientSearchNorm([clientDisplayName(c),c.ragioneSociale,c.nomeCommerciale,c.refNome,c.refCognome,c.nome,c.cognome,c.telefono,c.email].join(" ")).includes(t))).slice(0,10);
+  const list=sortClientsByLastOrder(state.clients.filter(c=>c.id!==o?.clientId && n.split(/\s+/).every(t=>clientSearchNorm([clientDisplayName(c),c.ragioneSociale,c.nomeCommerciale,c.refNome,c.refCognome,c.nome,c.cognome,c.telefono,c.email].join(" ")).includes(t)))).slice(0,10);
   box.innerHTML=list.length ? list.map(c=>`<div class="list-row" onclick="confirmChangeOrderClient('${orderId}','${c.id}')"><div><div class="lr-main">${escapeHtml(clientDisplayName(c))}</div><div class="lr-sub">${escapeHtml([c.telefono,c.email].filter(Boolean).join(" · "))}</div></div></div>`).join("") : `<p class="empty">Nessun cliente trovato.</p>`;
 }
 async function confirmChangeOrderClient(orderId, clientId){
