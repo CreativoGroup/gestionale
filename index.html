@@ -17157,6 +17157,13 @@ function prezzarioCalcoli(x){
   return {q, cad, mq};
 }
 function fmtEuroFine(n){ return (Number(n)||0).toLocaleString("it-IT",{style:"currency",currency:"EUR",minimumFractionDigits:2,maximumFractionDigits:(Math.abs(n)<1?3:2)}); }
+function prezzarioFormatoLabel(x){
+  const l=Number(x.larghezza)||0, h=Number(x.altezza)||0; if(!(l>0&&h>0)) return "";
+  const n=v=>escapeHtml(String(v).replace(".",","));
+  if(x.unita==="metro") return `prezzo al metro lineare · altezza rotolo ${n(h)} cm`;
+  if(l>=1000) return `rotolo ${n(l/100)} m × ${n(h)} cm`;
+  return `formato ${n(l)}×${n(h)} cm`;
+}
 function prezzarioCalcoliFormHTML(){
   const out=document.getElementById("pz-calcoli"); if(!out) return;
   const v=k=>document.getElementById(k)?.value||"";
@@ -17309,7 +17316,7 @@ function renderPrezzario(){
       <div class="card stat clickable" onclick="prezzarioFilter='fornitori';renderPrezzario()"><p class="stat-label">Prodotti finiti</p><p class="stat-value">${nForn}</p><p class="stat-sub">biglietti da visita, depliant…</p></div>
       <div class="card stat"><p class="stat-label">Prezzi da ricontrollare</p><p class="stat-value" style="${nVecchi?'color:var(--warn)':''}">${nVecchi}</p><p class="stat-sub">non aggiornati da più di un anno</p></div>
     </div>
-    ${prezzarioListinoMancante() ? `<div class="card" style="margin-bottom:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;background:#F3F8FF;"><span><b>Listino Presstime pronto</b> · ${PREZZARIO_LISTINO_PRESSTIME.length} voci ricavate dai conti di gennaio–settembre, già unite e senza i nomi dei lavori.</span><button class="btn btn-primary btn-sm" onclick="caricaListinoPresstime()">⇩ Carica il listino Presstime</button></div>` : ""}
+    ${prezzarioListiniMancanti().map(l=>`<div class="card" style="margin-bottom:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;background:#F3F8FF;"><span><b>Listino ${e(l.fornitore)} pronto</b> · ${l.righe().length} voci ${e(l.descr)}.</span><button class="btn btn-primary btn-sm" onclick="caricaListinoPrezzario('${l.key}')">⇩ Carica il listino ${e(l.fornitore)}</button></div>`).join("")}
     <div class="card" style="margin-bottom:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;">
       <div style="display:flex;gap:6px;flex-wrap:wrap;">${chip("tutti","Tutti")}${chip("consumabili","Consumabili")}${chip("fornitori","Prodotti finiti")}</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -17334,7 +17341,7 @@ function renderPrezzario(){
             }
             const vecchio = prezzarioVecchio(x);
             return `${testata}<tr>
-              <td><a href="#" onclick="event.preventDefault();openPrezzarioForm('${x.id}')" style="font-weight:700;">${e(x.voce||"—")}</a><div class="lr-sub">${[x.larghezza&&x.altezza?`formato ${e(String(x.larghezza).replace(".",","))}×${e(String(x.altezza).replace(".",","))} cm`:"", x.codice?`cod. ${e(x.codice)}`:"", x.confezione?e(x.confezione):""].filter(Boolean).join(" · ")}</div>${x.note?`<div class="lr-sub">${e(x.note)}</div>`:""}</td>
+              <td><a href="#" onclick="event.preventDefault();openPrezzarioForm('${x.id}')" style="font-weight:700;">${e(x.voce||"—")}</a><div class="lr-sub">${[prezzarioFormatoLabel(x), x.codice?`cod. ${e(x.codice)}`:"", x.confezione?e(x.confezione):""].filter(Boolean).join(" · ")}</div>${x.note?`<div class="lr-sub">${e(x.note)}</div>`:""}</td>
               <td>${e(x.categoria||"—")}</td>
               <td>${e(x.fornitore||"—")}${x.link?` <a href="${e(/^https?:\/\//i.test(x.link)?x.link:"https://"+x.link)}" target="_blank" rel="noopener" title="Apri la pagina del prodotto">↗</a>`:""}</td>
               <td style="white-space:nowrap;">${(()=>{ const c=prezzarioCalcoli(x); const has=x.prezzo!=="" && x.prezzo!==undefined;
@@ -17425,24 +17432,86 @@ const PREZZARIO_LISTINO_PRESSTIME = [
   ["Menu 30x14 1 piega, chiuso 15x14 – carta 250 gr lucida plastificata", "Brochure e menu", 5, 18.00, "", "", ""],
   ["Libretto A5 punto metallico – interno 150 gr opaca, copertina più pesante", "Brochure e menu", 50, 130.00, "", "", ""]
 ];
-function prezzarioListinoMancante(){ return !prezzarioState.some(x=>x.importato==="presstime-2026"); }
-async function caricaListinoPresstime(){
-  if(!prezzarioListinoMancante()){ showToast("Il listino Presstime è già caricato"); return; }
+/* Listino Eurmoma ricavato dalle fatture d'acquisto 2026 (gennaio–ottobre): prezzo netto riservato a noi, già scontato,
+   preso dall'ultimo acquisto. Rotoli: prezzo al metro lineare con l'altezza del rotolo (formato 100 x altezza → il gestionale calcola il m²).
+   Ogni riga: [voce, categoria, quantità, prezzo totale, unità, larghezza cm, altezza cm, note] */
+const PREZZARIO_LISTINO_EURMOMA = [
+  ["PVC adesivo Oracal 651 opaco – colori (bianco, nero, oro met., verde, blu) – rotolo H 126 cm", "PVC adesivo", 1, 6.68, "metro", 100, 126, "Listino 12,14 €/m lineare −45%. A marzo il bianco era 7,89 €/m (−35%)."],
+  ["PVC adesivo traslucido Oracal 8500 oro metallizzato opaco – rotolo H 126 cm", "PVC adesivo", 1, 13.80, "metro", 100, 126, "Listino 21,23 € −35%"],
+  ["Orajet 3164 PVC adesivo permanente bianco lucido o opaco – rotolo H 105 cm", "PVC adesivo", 1, 2.00, "metro", 100, 105, "Prezzo in fattura 1,995 €/m lineare"],
+  ["Orajet 3650 PVC adesivo permanente bianco lucido – rotolo H 105 cm", "PVC adesivo", 1, 4.52, "metro", 100, 105, "Listino 9,61 € −53%"],
+  ["Orajet 3551 PVC polimerico permanente bianco lucido – rotolo H 105 cm", "PVC adesivo", 1, 5.31, "metro", 100, 105, "Listino 11,30 € −53%"],
+  ["Orajet 3551 PVC polimerico R.Air (senza bolle) bianco lucido – rotolo H 105 cm", "PVC adesivo", 1, 8.45, "metro", 100, 105, "Listino 13,00 € −35%"],
+  ["One Way rimovibile 160 micron (vetrofania microforata) – rotolo H 107 cm", "PVC adesivo", 1, 7.30, "metro", 100, 107, "Listino 11,24 € −35%"],
+  ["Adesivo smerigliato silver 51.121 RA – rotolo H 122 cm", "PVC adesivo", 1, 13.50, "metro", 100, 122, "Versione senza RA: 12,00 €/m (aprile)"],
+  ["Adesivo smerigliato silver 51.121 RA – rotolo H 152 cm", "PVC adesivo", 1, 16.82, "metro", 100, 152, ""],
+  ["Cover Styl NF32 legno light (pellicola effetto legno) – rotolo H 122 cm", "PVC adesivo", 1, 27.75, "metro", 100, 122, "Listino 55,50 € −50%"],
+  ["Application tape A/Tape PE goffrato – rotolo 122 cm x 100 m", "PVC adesivo", 1, 177.61, "rotolo", 10000, 122, "Circa 1,78 € al metro lineare. Listino 355,21 € −50%"],
+
+  ["Carta bianca opaca solvente 3689 130 gr – rotolo H 107 cm", "Carta", 1, 1.68, "metro", 100, 107, "Listino 3,36 € −50%"],
+  ["Carta blue back ecosolvente 3016 115 gr (affissioni) – rotolo H 107 cm", "Carta", 1, 0.88, "metro", 100, 107, "Listino 1,75 € −50%"],
+
+  ["Banner spalmato frontlit 510 gr – rotolo H 110 cm", "Banner", 1, 3.03, "metro", 100, 110, "Listino 6,05 € −50%. A gennaio pagato 2,75 €/m"],
+  ["Banner stop-light (blockout) 420 gr – rotolo H 91 cm", "Banner", 1, 3.36, "metro", 100, 91, ""],
+
+  ["Termotrasferibile Sportfilm 001 White – rotolo H 50 cm", "Termotrasferibili", 1, 6.09, "metro", 100, 50, "Ultimo acquisto −58% (settembre). Prima 7,25 €/m (−50%)"],
+  ["Termotrasferibile Sportfilm colori (115 Gold, 210 Signal Red) – rotolo H 50 cm", "Termotrasferibili", 1, 7.25, "metro", 100, 50, "Listino 14,50 € −50%"],
+  ["Termotrasferibile Sportfilm 106 Sunflower Yellow – rotolo H 50 cm", "Termotrasferibili", 1, 7.98, "metro", 100, 50, "Listino 14,50 € −45%"],
+  ["Termotrasferibile Sportfilm colori (700 Black, 350 Navy, 004 Beige, 320 Light Blue) – rotolo H 50 cm", "Termotrasferibili", 1, 9.43, "metro", 100, 50, "Listino 14,50 € −35% (pochi metri). A marzo il nero era 7,25 €/m (−50%)"],
+  ["Spellicolino Stahls con LED punta dritta", "Termotrasferibili", 1, 25.00, "pz", "", "", "Listino 50 € −50%"],
+
+  ["Film DTF poliestere single side – rotolo 60 cm x 100 m", "DTF", 1, 90.00, "rotolo", 10000, 60, "0,90 € al metro lineare. Tagliato a 30 cm: 94,50 € a rotolo"],
+
+  ["Eurobond (alluminio composito) bianco matt/matt 3 mm – lastra 150x305", "Pannelli", 1, 77.78, "pz", 150, 305, "Listino 34 €/m² −50% = 17 €/m²"],
+  ["Eurobond nero lucido/matt 3 mm – lastra 150x305", "Pannelli", 1, 96.08, "pz", 150, 305, "Listino 42 €/m² −50% = 21 €/m²"],
+  ["Eurobond nero lucido/matt 3 mm – lastra 200x305", "Pannelli", 1, 137.25, "pz", 200, 305, "Listino 45 €/m² −50% = 22,50 €/m²"],
+  ["Eurobond specchio oro 3 mm – lastra 122x305", "Pannelli", 1, 163.72, "pz", 122, 305, "Listino 88 €/m² −50% = 44 €/m²"],
+
+  ["Targa perspex bianco (opaco o lucido) 4 fori – 20x15 cm", "Targhe e distanziali", 1, 6.00, "pz", "", "", "Listino 12 € −50%"],
+  ["Targa perspex bianco (opaco o lucido) 4 fori – 30x20 cm", "Targhe e distanziali", 1, 7.50, "pz", "", "", "Listino 15 € −50%"],
+  ["Targa perspex bianco opaco 4 fori – 40x30 cm", "Targhe e distanziali", 1, 16.00, "pz", "", "", "Listino 32 € −50%"],
+  ["Targa perspex trasparente 5 mm 4 fori – 20x30 cm", "Targhe e distanziali", 1, 6.00, "pz", "", "", "Listino 12 € −50%"],
+  ["Targa perspex trasparente 5 mm 4 fori – 30x40 cm", "Targhe e distanziali", 1, 12.00, "pz", "", "", "Listino 24 € −50%"],
+  ["Distanziale 13x19 mm (argento satinato o oro lucido)", "Targhe e distanziali", 1, 1.80, "pz", "", "", "Listino 3,60 € −50%"],
+
+  ["Roll-up Economy 85x200 cm (solo struttura)", "Espositori", 1, 18.00, "pz", "", "", "A marzo pagato 20 €"],
+  ["US Barrier alluminio silver 200x200 cm", "Espositori", 1, 180.17, "pz", "", "", "Listino 419 € −57%"],
+
+  ["Velcro autoadesivo bianco uncino \"M\" 50 mm – rotolo 25 m", "Accessori e attrezzi", 1, 33.00, "rotolo", "", "", "1,32 € al metro"],
+  ["Velcro autoadesivo bianco uncino \"M\" o gancio \"F\" 38 mm – rotolo 25 m", "Accessori e attrezzi", 1, 33.50, "rotolo", "", "", "1,34 € al metro. A maggio l'uncino 38 mm era 28 € a rotolo"],
+  ["Oramount 1812 biadesivo foam bianco 1 cm – rotolo 25 m", "Accessori e attrezzi", 1, 3.02, "rotolo", "", "", "Listino 4,65 € −35%"],
+  ["Occhielli alluminio diam. 11,6 mm – confezione 500 coppie", "Accessori e attrezzi", 1, 70.00, "confezione", "", "", "Listino 140 € −50% (0,14 € a coppia)"],
+  ["Bruxsafol felt strips (feltrini per racla) 105x50x2 mm", "Accessori e attrezzi", 1, 0.78, "pz", "", "", "Listino 1,55 € −50%"],
+  ["Lame Olfa 9 mm angolo 30° – confezione 10 lame", "Accessori e attrezzi", 1, 7.00, "confezione", "", "", "Listino 14 € −50%"],
+  ["Spese di trasporto per ordine", "Accessori e attrezzi", 1, 12.00, "a lavoro", "", "", "Per ordini voluminosi anche 20 €"]
+];
+/* Listini pronti da caricare con un pulsante (una volta sola ciascuno) */
+const PREZZARIO_LISTINI = [
+  {key:"presstime-2026", fornitore:"Presstime", tipo:"Prodotto finito", descr:"ricavate dai conti di gennaio–settembre, già unite e senza i nomi dei lavori",
+   righe:()=>PREZZARIO_LISTINO_PRESSTIME.map(([voce,categoria,quantita,prezzo,larghezza,altezza,note])=>({voce,categoria,quantita,prezzo,unita:"pz",larghezza,altezza,note}))},
+  {key:"eurmoma-2026", fornitore:"Eurmoma", tipo:"Consumabile", descr:"ricavate dalle fatture 2026: prezzo netto a noi già scontato, rotoli al metro lineare con l'altezza e il prezzo al m²",
+   righe:()=>PREZZARIO_LISTINO_EURMOMA.map(([voce,categoria,quantita,prezzo,unita,larghezza,altezza,note])=>({voce,categoria,quantita,prezzo,unita,larghezza,altezza,note}))}
+];
+function prezzarioListiniMancanti(){ return PREZZARIO_LISTINI.filter(l=>!prezzarioState.some(x=>x.importato===l.key)); }
+function prezzarioListinoMancante(){ return prezzarioListiniMancanti().length>0; }
+async function caricaListinoPrezzario(key){
+  const l = PREZZARIO_LISTINI.find(x=>x.key===key); if(!l) return;
+  if(prezzarioState.some(x=>x.importato===key)){ showToast(`Il listino ${l.fornitore} è già caricato`); return; }
   const now = new Date().toISOString();
-  const voci = PREZZARIO_LISTINO_PRESSTIME.map(([voce, categoria, quantita, prezzo, larghezza, altezza, note])=>({
-    id: uid()+Math.random().toString(36).slice(2,5), lato:"fornitore", voce, tipo:"Prodotto finito", categoria, fornitore:"Presstime",
-    quantita, prezzo, unita:"pz", ivaInclusa:false, larghezza, altezza, note, codice:"", confezione:"", link:"",
-    storico:[], creatoIl:now, aggiornatoIl:now, aggiornatoPrezzoIl:now, importato:"presstime-2026"
-  }));
+  const voci = l.righe().map(r=>Object.assign({
+    id: uid()+Math.random().toString(36).slice(2,5), lato:"fornitore", tipo:l.tipo, fornitore:l.fornitore, ivaInclusa:false,
+    codice:"", confezione:"", link:"", storico:[], creatoIl:now, aggiornatoIl:now, aggiornatoPrezzoIl:now, importato:key
+  }, r));
   prezzarioState.push(...voci);
   if(PREZZARIO_DB){
     const {error} = await sb.from(PREZZARIO_TABLE).upsert(voci.map(prezzarioToRow));
     if(error){ prezzarioState = prezzarioState.filter(x=>!voci.includes(x)); console.error(error); showToast("Errore nel caricamento del listino: riprova"); renderPrezzario(); return; }
   } else prezzarioLocalWrite(prezzarioState);
-  prezzarioFilter="fornitori"; prezzarioFornitore="Presstime";
+  prezzarioFilter = l.tipo==="Consumabile" ? "consumabili" : "fornitori"; prezzarioFornitore = l.fornitore;
   renderPrezzario();
-  showToast(`Caricate ${voci.length} voci del listino Presstime`);
+  showToast(`Caricate ${voci.length} voci del listino ${l.fornitore}`);
 }
+function caricaListinoPresstime(){ return caricaListinoPrezzario("presstime-2026"); }
 /* ---- Pagina "Lato cliente": i nostri prezzi di vendita ---- */
 function prezzarioClienteHTML(){
   const e = escapeHtml;
