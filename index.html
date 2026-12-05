@@ -17147,6 +17147,25 @@ function prezzarioTipoForn(x){
   if(prezzarioFornitoreConsumabili(x.fornitore)) return "Consumabile";
   return x.tipo==="Consumabile" ? "Consumabile" : "Prodotto finito";
 }
+/* Quantità e formato: prezzo cadauno e prezzo al metro quadro calcolati da soli */
+function prezzarioCalcoli(x){
+  const q = Math.max(1, Number(x.quantita)||1);
+  const tot = Number(x.prezzo)||0;
+  const cad = tot / q;
+  const l = Number(x.larghezza)||0, h = Number(x.altezza)||0;
+  const mq = (l>0 && h>0 && cad>0) ? cad / (l*h/10000) : null;
+  return {q, cad, mq};
+}
+function fmtEuroFine(n){ return (Number(n)||0).toLocaleString("it-IT",{style:"currency",currency:"EUR",minimumFractionDigits:2,maximumFractionDigits:(Math.abs(n)<1?3:2)}); }
+function prezzarioCalcoliFormHTML(){
+  const out=document.getElementById("pz-calcoli"); if(!out) return;
+  const v=k=>document.getElementById(k)?.value||"";
+  const c=prezzarioCalcoli({prezzo:v("pz-prezzo"), quantita:v("pz-quantita"), larghezza:v("pz-larg"), altezza:v("pz-alt")});
+  const parti=[];
+  if(c.q>1 && c.cad>0) parti.push(`<b>${fmtEuroFine(c.cad)}</b> cad.`);
+  if(c.mq) parti.push(`<b>${fmtMoney(c.mq)}</b> al m²`);
+  out.innerHTML = parti.length ? "Calcolato: " + parti.join(" · ") : "";
+}
 function prezzarioTipoDaFornitore(){
   const f=document.getElementById("pz-fornitore"), t=document.getElementById("pz-tipo"); if(!f||!t) return;
   const v=f.value.trim(); if(!v) return;
@@ -17290,6 +17309,7 @@ function renderPrezzario(){
       <div class="card stat clickable" onclick="prezzarioFilter='fornitori';renderPrezzario()"><p class="stat-label">Prodotti finiti</p><p class="stat-value">${nForn}</p><p class="stat-sub">biglietti da visita, depliant…</p></div>
       <div class="card stat"><p class="stat-label">Prezzi da ricontrollare</p><p class="stat-value" style="${nVecchi?'color:var(--warn)':''}">${nVecchi}</p><p class="stat-sub">non aggiornati da più di un anno</p></div>
     </div>
+    ${prezzarioListinoMancante() ? `<div class="card" style="margin-bottom:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;background:#F3F8FF;"><span><b>Listino Presstime pronto</b> · ${PREZZARIO_LISTINO_PRESSTIME.length} voci ricavate dai conti di gennaio–settembre, già unite e senza i nomi dei lavori.</span><button class="btn btn-primary btn-sm" onclick="caricaListinoPresstime()">⇩ Carica il listino Presstime</button></div>` : ""}
     <div class="card" style="margin-bottom:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;">
       <div style="display:flex;gap:6px;flex-wrap:wrap;">${chip("tutti","Tutti")}${chip("consumabili","Consumabili")}${chip("fornitori","Prodotti finiti")}</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -17308,15 +17328,17 @@ function renderPrezzario(){
             const prima = st.length ? st[st.length-1] : null;
             let diff = "";
             if(prima && Number(prima.prezzo)>0 && x.prezzo!=="" && x.prezzo!==undefined){
-              const p = (Number(x.prezzo)-Number(prima.prezzo))/Number(prima.prezzo)*100;
-              if(Math.abs(p)>=0.5) diff = `<div style="font-size:12px;font-weight:700;color:${p>0?"var(--danger)":"var(--ok)"};" title="Prima: ${e(fmtMoney(prima.prezzo))}">${p>0?"▲":"▼"} ${Math.abs(p).toFixed(0)}% (prima ${fmtMoney(prima.prezzo)})</div>`;
+              const oraCad = prezzarioCalcoli(x).cad, primaCad = (Number(prima.prezzo)||0)/Math.max(1,Number(prima.quantita)||1);
+              const p = primaCad>0 ? (oraCad-primaCad)/primaCad*100 : 0;
+              if(Math.abs(p)>=0.5) diff = `<div style="font-size:12px;font-weight:700;color:${p>0?"var(--danger)":"var(--ok)"};" title="Prima: ${e(fmtEuroFine(primaCad))} cad.">${p>0?"▲":"▼"} ${Math.abs(p).toFixed(0)}% (prima ${fmtEuroFine(primaCad)} cad.)</div>`;
             }
             const vecchio = prezzarioVecchio(x);
             return `${testata}<tr>
-              <td><a href="#" onclick="event.preventDefault();openPrezzarioForm('${x.id}')" style="font-weight:700;">${e(x.voce||"—")}</a><div class="lr-sub">${[x.codice?`cod. ${e(x.codice)}`:"", x.confezione?e(x.confezione):""].filter(Boolean).join(" · ")}</div>${x.note?`<div class="lr-sub">${e(x.note)}</div>`:""}</td>
+              <td><a href="#" onclick="event.preventDefault();openPrezzarioForm('${x.id}')" style="font-weight:700;">${e(x.voce||"—")}</a><div class="lr-sub">${[x.larghezza&&x.altezza?`formato ${e(String(x.larghezza).replace(".",","))}×${e(String(x.altezza).replace(".",","))} cm`:"", x.codice?`cod. ${e(x.codice)}`:"", x.confezione?e(x.confezione):""].filter(Boolean).join(" · ")}</div>${x.note?`<div class="lr-sub">${e(x.note)}</div>`:""}</td>
               <td>${e(x.categoria||"—")}</td>
               <td>${e(x.fornitore||"—")}${x.link?` <a href="${e(/^https?:\/\//i.test(x.link)?x.link:"https://"+x.link)}" target="_blank" rel="noopener" title="Apri la pagina del prodotto">↗</a>`:""}</td>
-              <td style="white-space:nowrap;"><b>${x.prezzo!=="" && x.prezzo!==undefined ? fmtMoney(x.prezzo) : "—"}</b> <span style="color:var(--muted);">/ ${e(x.unita||"pz")}</span><div style="font-size:12px;color:var(--muted);">${x.ivaInclusa?"IVA inclusa":"+ IVA"}</div>${diff}</td>
+              <td style="white-space:nowrap;">${(()=>{ const c=prezzarioCalcoli(x); const has=x.prezzo!=="" && x.prezzo!==undefined;
+                return `<b>${has ? fmtMoney(x.prezzo) : "—"}</b> <span style="color:var(--muted);">${c.q>1?`per ${c.q} ${e(x.unita||"pz")}`:`/ ${e(x.unita||"pz")}`}</span>${has && c.q>1?`<div style="font-weight:700;">${fmtEuroFine(c.cad)} cad.</div>`:""}${c.mq?`<div style="font-weight:700;color:var(--accent);">${fmtMoney(c.mq)} al m²</div>`:""}`; })()}<div style="font-size:12px;color:var(--muted);">${x.ivaInclusa?"IVA inclusa":"+ IVA"}</div>${diff}</td>
               <td style="${vecchio?"color:var(--warn);font-weight:600;":""}">${fmtDate(prezzarioDataIso(x))}${vecchio?`<div style="font-size:12px;">da ricontrollare</div>`:""}</td>
               <td style="white-space:nowrap;text-align:right;"><button class="btn btn-ghost btn-sm" title="Modifica" onclick="openPrezzarioForm('${x.id}')">✎</button></td>
             </tr>`;
@@ -17326,6 +17348,100 @@ function renderPrezzario(){
     </div>
     <p class="helptext" style="margin-top:12px;">Il prezzario serve solo da promemoria dei prezzi di acquisto: non entra negli incassi, nelle spese o nei totali. Quando cambi un prezzo, quello vecchio resta nello storico della voce.</p>
   `;
+}
+/* Listino Presstime ricavato dai conti 2026 (gennaio–settembre): voci uguali unite, senza nomi dei clienti o dei lavori.
+   Ogni riga: [voce, categoria, quantità, prezzo totale, larghezza cm, altezza cm, note] */
+const PREZZARIO_LISTINO_PRESSTIME = [
+  ["Padel – copripaletti occhiellati", "Padel (PVC stampato)", 1, 10.00, 76, 100, "Stesso prezzo a pezzo per qualsiasi quantità (2 pz 20 €, 8 pz 80 €, 16 pz 160 €). Tutti i prodotti padel sono lo stesso materiale: in media circa 13,30 € al m²."],
+  ["Padel – porte orizzontali", "Padel (PVC stampato)", 1, 10.25, 38, 202, "2 pz 20,50 € · 4 pz 41 € · 8 pz 82 €"],
+  ["Padel – porte verticali", "Padel (PVC stampato)", 1, 10.75, 38, 212, "2 pz 21,50 € · 4 pz 43 € · 8 pz 86 € · 16 pz 172 €"],
+  ["Padel – porte verticali", "Padel (PVC stampato)", 24, 290.25, 42, 212, ""],
+  ["Padel – porte orizzontali", "Padel (PVC stampato)", 6, 45.00, 28, 195, ""],
+  ["Padel – porte orizzontali", "Padel (PVC stampato)", 2, 19.00, 38, 190, ""],
+  ["Padel – porte verticali", "Padel (PVC stampato)", 12, 132.00, 35, 215, ""],
+  ["Padel – porte verticali", "Padel (PVC stampato)", 8, 80.00, 36, 198, ""],
+  ["Padel – cappucci standard", "Padel (PVC stampato)", 1, 9.20, "", "", "2 pz 18,40 € · 3 pz 27,60 € · 8 pz 73,60 €"],
+  ["Padel – cappuccio grande", "Padel (PVC stampato)", 1, 14.40, 100, 121, ""],
+  ["Padel – net rete", "Padel (PVC stampato)", 1, 26.00, 1000, 20, "2 pz 52 € · 5 pz 130 €"],
+  ["Padel – net rete piccola", "Padel (PVC stampato)", 2, 26.00, 500, 10, ""],
+
+  ["Forex 3 mm – formato piccolo (fino a 50x70)", "Forex", 1, 6.50, 50, 70, "Stesso prezzo anche per 28x39, 40x32, 50x50"],
+  ["Forex 3 mm", "Forex", 1, 12.60, 70, 100, ""],
+  ["Forex 3 mm – grande formato", "Forex", 1, 18.70, 100, 100, "Prezzo medio al m² dai formati grandi: 160x100 30 € · 190x100 34,20 € · 99x219 39,60 € · 84,5x128,5 21 € · 160x75 23 € · 120x100 18 €"],
+  ["Forex 3 mm", "Forex", 1, 45.00, 100, 200, ""],
+  ["Forex 3 mm doghe con logo", "Forex", 1, 49.50, 150, 250, ""],
+  ["Forex 3 mm", "Forex", 1, 9.00, 97, 40, ""],
+  ["Forex 3 mm", "Forex", 2, 8.00, 25, 50, ""],
+  ["Forex 3 mm con piedino in cartone sul retro", "Forex", 3, 9.50, 30, 20, ""],
+  ["Forex nero 3 mm stampa bianca (listino)", "Forex", 1, 22.00, 45, 105, ""],
+  ["Forex 5 mm", "Forex", 1, 7.70, 50, 70, ""],
+  ["Forex 5 mm", "Forex", 1, 34.50, 255, 60, ""],
+  ["Forex 5 mm", "Forex", 4, 24.00, 37, 53, ""],
+  ["Forex 4 o 5 mm f/r con fori (tipo fustella)", "Forex", 24, 68.00, 120, 7.5, ""],
+
+  ["Dibond opaco 3 mm", "Dibond", 6, 75.00, 50, 40, ""],
+  ["Dibond lucido", "Dibond", 1, 35.00, 70, 100, ""],
+  ["Scritta sagomata su dibond oro fornito", "Dibond", 1, 20.00, 120, 36, ""],
+
+  ["Piuma 1 cm autoportante con piedini", "Piuma", 2, 40.00, 50, 100, ""],
+  ["Piuma 2 cm", "Piuma", 2, 24.50, 50, 70, ""],
+  ["Piuma 2 cm autoportante con piedini", "Piuma", 1, 33.00, 40, 130, ""],
+  ["Logo sagomato in piuma 2 cm con dima – stampa + taglio", "Piuma", 1, 98.00, 190, 118, ""],
+  ["Logo sagomato in piuma 2 cm con dima – solo taglio", "Piuma", 1, 38.00, 190, 42, ""],
+
+  ["Adesivo opaco con plastificazione opaca", "Adesivi", 1, 25.20, 100, 140, ""],
+  ["Adesivo sagomato PVC opaco con plastificazione opaca", "Adesivi", 1, 54.40, 100, 70, "Sagomato: costa più dell'adesivo dritto"],
+  ["Adesivo effetto tessuto", "Adesivi", 2, 28.00, 65, 205, ""],
+  ["Etichette su carta adesiva plastificata lucida, con taglio", "Adesivi", 1, 15.00, "", "", "Prezzo a lavoro"],
+  ["Stickers plastificati", "Adesivi", 2, 25.00, "", "", ""],
+
+  ["Calamitato", "Calamitati", 4, 23.00, 76, 20, ""],
+  ["Calamitato", "Calamitati", 2, 25.00, 35, 35, ""],
+  ["Calamitato sagomato (per furgone)", "Calamitati", 4, 43.80, 50, 50, "Diametro 50 cm"],
+
+  ["Stampa su satinato fornito", "Stampa grande formato", 2, 84.00, "", "", "1 pz 131x163 + 1 pz 227x152: circa 15 € al m²"],
+  ["Targhette in plexi 3 mm retrostampate, sfondo bianco", "Plexiglass", 30, 35.00, 7, 7, ""],
+
+  ["Biglietti da visita 8,5x5,5 f/r – carta 350 gr opaca", "Biglietti da visita", 100, 12.00, "", "", "Stesso prezzo anche formato 8,8x5"],
+  ["Biglietti da visita 8,5x5,5 f/r – carta 350 gr opaca (2 soggetti da 100)", "Biglietti da visita", 200, 12.00, "", "", ""],
+  ["Biglietti da visita 8,5x5,5 f/r – carta 350 gr opaca", "Biglietti da visita", 300, 17.00, "", "", ""],
+  ["Biglietti da visita 8,5x5,5 f/r – carta bristol 350 gr", "Biglietti da visita", 250, 13.50, "", "", "A gennaio erano 16 €"],
+  ["Biglietti da visita 8,5x5,5 f/r – carta bristol 350 gr", "Biglietti da visita", 1000, 45.00, "", "", ""],
+  ["Biglietti da visita 8,5x5,5 solo fronte – carta 350 gr opaca", "Biglietti da visita", 200, 11.00, "", "", "A gennaio erano 12 €"],
+  ["Biglietti da visita 5,5x5,5 solo fronte – carta 250 gr opaca", "Biglietti da visita", 200, 11.00, "", "", ""],
+  ["Biglietti da visita 8,5x5,5 solo fronte – su carta fornita da noi", "Biglietti da visita", 500, 9.00, "", "", ""],
+  ["Biglietti da visita 5,5x5,5 f/r – su carta fornita da noi", "Biglietti da visita", 500, 7.00, "", "", ""],
+  ["Biglietti da visita 9x5 solo fronte – su carta fornita da noi", "Biglietti da visita", 1000, 25.00, "", "", ""],
+
+  ["Flyer 10x14 f/r – carta 350 gr opaca", "Flyer e volantini", 100, 18.00, "", "", ""],
+  ["Volantini 15x21 f/r", "Flyer e volantini", 150, 40.00, "", "", ""],
+  ["Cartoline 10x15 f/r – carta 350 gr patinata opaca", "Cartoline e card", 200, 24.00, "", "", ""],
+  ["Card 9x9 – carta 350 gr opaca, 13 soggetti da 12 copie", "Cartoline e card", 156, 70.00, "", "", ""],
+  ["Santini 6x10 f/r – carta 350 gr opaca", "Cartoline e card", 200, 12.00, "", "", ""],
+  ["Segnalibri 6,5x18,5 – carta 350 gr opaca", "Cartoline e card", 100, 12.50, "", "", ""],
+
+  ["Brochure 1 piega, chiuso 14,5x21 – carta 200 gr patinata opaca", "Brochure e menu", 100, 45.00, "", "", ""],
+  ["Menu A3 2 pieghe, chiuso 14x21 – carta 250 gr lucida plastificata", "Brochure e menu", 15, 65.00, "", "", ""],
+  ["Menu 30x14 1 piega, chiuso 15x14 – carta 250 gr lucida plastificata", "Brochure e menu", 5, 18.00, "", "", ""],
+  ["Libretto A5 punto metallico – interno 150 gr opaca, copertina più pesante", "Brochure e menu", 50, 130.00, "", "", ""]
+];
+function prezzarioListinoMancante(){ return !prezzarioState.some(x=>x.importato==="presstime-2026"); }
+async function caricaListinoPresstime(){
+  if(!prezzarioListinoMancante()){ showToast("Il listino Presstime è già caricato"); return; }
+  const now = new Date().toISOString();
+  const voci = PREZZARIO_LISTINO_PRESSTIME.map(([voce, categoria, quantita, prezzo, larghezza, altezza, note])=>({
+    id: uid()+Math.random().toString(36).slice(2,5), lato:"fornitore", voce, tipo:"Prodotto finito", categoria, fornitore:"Presstime",
+    quantita, prezzo, unita:"pz", ivaInclusa:false, larghezza, altezza, note, codice:"", confezione:"", link:"",
+    storico:[], creatoIl:now, aggiornatoIl:now, aggiornatoPrezzoIl:now, importato:"presstime-2026"
+  }));
+  prezzarioState.push(...voci);
+  if(PREZZARIO_DB){
+    const {error} = await sb.from(PREZZARIO_TABLE).upsert(voci.map(prezzarioToRow));
+    if(error){ prezzarioState = prezzarioState.filter(x=>!voci.includes(x)); console.error(error); showToast("Errore nel caricamento del listino: riprova"); renderPrezzario(); return; }
+  } else prezzarioLocalWrite(prezzarioState);
+  prezzarioFilter="fornitori"; prezzarioFornitore="Presstime";
+  renderPrezzario();
+  showToast(`Caricate ${voci.length} voci del listino Presstime`);
 }
 /* ---- Pagina "Lato cliente": i nostri prezzi di vendita ---- */
 function prezzarioClienteHTML(){
@@ -17400,16 +17516,20 @@ function openPrezzarioForm(id, latoForzato){
       <div class="field"><label>Categoria</label><input id="pz-categoria" list="pz-categorie" placeholder="es. Inchiostri e toner" value="${e(x?x.categoria||"":"")}"><datalist id="pz-categorie">${prezzarioCategorie("fornitore").map(c=>`<option value="${e(c)}">`).join("")}</datalist></div>
       <div class="field"><label>Fornitore</label><input id="pz-fornitore" list="pz-fornitori" placeholder="Scegli o scrivi il fornitore" onchange="prezzarioTipoDaFornitore()" oninput="prezzarioTipoDaFornitore()" value="${e(x?x.fornitore||"":"")}"><datalist id="pz-fornitori">${prezzarioFornitori().map(f=>`<option value="${e(f)}">`).join("")}</datalist></div>
       <div class="field"><label>Codice articolo del fornitore</label><input id="pz-codice" placeholder="facoltativo" value="${e(x?x.codice||"":"")}"></div>
-      <div class="field"><label>Prezzo (€) *</label><input id="pz-prezzo" type="number" min="0" step="0.01" value="${x&&x.prezzo!==undefined?e(String(x.prezzo)):""}"></div>
-      <div class="field"><label>Al / alla</label><select id="pz-unita">${unitaList.map(u=>`<option ${unita===u?"selected":""}>${e(u)}</option>`).join("")}</select></div>
+      <div class="field"><label>Quantità</label><input id="pz-quantita" type="number" min="1" step="1" value="${e(String((x&&x.quantita)||1))}" oninput="prezzarioCalcoliFormHTML()"></div>
+      <div class="field"><label>Unità</label><select id="pz-unita">${unitaList.map(u=>`<option ${unita===u?"selected":""}>${e(u)}</option>`).join("")}</select></div>
+      <div class="field"><label>Prezzo totale per la quantità (€) *</label><input id="pz-prezzo" type="number" min="0" step="0.01" value="${x&&x.prezzo!==undefined?e(String(x.prezzo)):""}" oninput="prezzarioCalcoliFormHTML()"></div>
       <div class="field"><label>IVA</label><select id="pz-iva"><option value="0" ${x&&x.ivaInclusa?"":"selected"}>Prezzo + IVA</option><option value="1" ${x&&x.ivaInclusa?"selected":""}>IVA inclusa</option></select></div>
+      <div class="field"><label>Formato: larghezza (cm)</label><input id="pz-larg" type="number" min="0" step="0.1" placeholder="per il prezzo al m²" value="${e(String((x&&x.larghezza)||""))}" oninput="prezzarioCalcoliFormHTML()"></div>
+      <div class="field"><label>Formato: altezza (cm)</label><input id="pz-alt" type="number" min="0" step="0.1" placeholder="per il prezzo al m²" value="${e(String((x&&x.altezza)||""))}" oninput="prezzarioCalcoliFormHTML()"></div>
+      <div class="field" style="grid-column:1/-1;"><span class="helptext" id="pz-calcoli" style="margin:0;font-size:14px;"></span></div>
       <div class="field"><label>Confezione / quantità minima</label><input id="pz-confezione" placeholder="es. scatola da 50 pz" value="${e(x?x.confezione||"":"")}"></div>
       <div class="field" style="grid-column:1/-1;"><label>Link al prodotto (facoltativo)</label><input id="pz-link" placeholder="https://…" value="${e(x?x.link||"":"")}"></div>
       <div class="field" style="grid-column:1/-1;"><label>Note</label><textarea id="pz-note" rows="2" placeholder="es. sconto sopra le 10 confezioni, tempi di consegna…">${e(x?x.note||"":"")}</textarea></div>
     </div>
     ${storico.length ? `<h3 style="margin:16px 0 8px;font-size:15px;">Prezzi precedenti</h3>
       <div class="table-wrap"><table><thead><tr><th>Valido fino al</th><th>Prezzo</th></tr></thead><tbody>
-      ${[...storico].reverse().map(s=>`<tr><td>${fmtDate(String(s.fino||"").slice(0,10))}</td><td>${fmtMoney(s.prezzo)} / ${e(s.unita||unita)}</td></tr>`).join("")}
+      ${[...storico].reverse().map(s=>`<tr><td>${fmtDate(String(s.fino||"").slice(0,10))}</td><td>${fmtMoney(s.prezzo)} ${Number(s.quantita)>1?`per ${Number(s.quantita)}`:"/"} ${e(s.unita||unita)}</td></tr>`).join("")}
       </tbody></table></div>` : ""}
     <div class="form-actions" style="margin-top:18px;">
       <button class="btn btn-primary" onclick="salvaPrezzarioForm('${x?x.id:""}')">Salva</button>
@@ -17418,6 +17538,7 @@ function openPrezzarioForm(id, latoForzato){
       <button class="btn btn-ghost" style="color:var(--danger);margin-left:auto;" onclick="eliminaPrezzarioVoce('${x.id}')">🗑 Elimina</button>` : ""}
     </div>`;
   document.getElementById("modalBackdrop").classList.add("open");
+  prezzarioCalcoliFormHTML();
   setTimeout(()=>document.getElementById("pz-voce")?.focus(), 50);
 }
 function openPrezzarioClienteForm(x){
@@ -17445,7 +17566,7 @@ function openPrezzarioClienteForm(x){
     </div>
     ${storico.length ? `<h3 style="margin:16px 0 8px;font-size:15px;">Prezzi precedenti</h3>
       <div class="table-wrap"><table><thead><tr><th>Valido fino al</th><th>Prezzo</th></tr></thead><tbody>
-      ${[...storico].reverse().map(s=>`<tr><td>${fmtDate(String(s.fino||"").slice(0,10))}</td><td>${fmtMoney(s.prezzo)} / ${e(s.unita||unita)}</td></tr>`).join("")}
+      ${[...storico].reverse().map(s=>`<tr><td>${fmtDate(String(s.fino||"").slice(0,10))}</td><td>${fmtMoney(s.prezzo)} ${Number(s.quantita)>1?`per ${Number(s.quantita)}`:"/"} ${e(s.unita||unita)}</td></tr>`).join("")}
       </tbody></table></div>` : ""}
     <div class="form-actions" style="margin-top:18px;">
       <button class="btn btn-primary" onclick="salvaPrezzarioForm('${x?x.id:""}')">Salva</button>
@@ -17471,8 +17592,9 @@ async function salvaPrezzarioForm(id){
   const prev0 = id ? prezzarioFind(id) : null;
   const lato = prev0 ? prezzarioLatoDi(prev0) : (document.getElementById("pz-lato") ? "cliente" : "fornitore");
   const fornitore = lato==="cliente" ? "" : document.getElementById("pz-fornitore").value.trim();
-  const dup = prezzarioState.find(d=>d.id!==id && prezzarioLatoDi(d)===lato && String(d.voce||"").trim().toLowerCase()===voce.toLowerCase() && String(d.fornitore||"").trim().toLowerCase()===fornitore.toLowerCase());
-  if(dup){ showToast("Questa voce c'è già per lo stesso fornitore: aprila e aggiorna il prezzo"); return; }
+  const dup = prezzarioState.find(d=>d.id!==id && prezzarioLatoDi(d)===lato && String(d.voce||"").trim().toLowerCase()===voce.toLowerCase() && String(d.fornitore||"").trim().toLowerCase()===fornitore.toLowerCase()
+    && (lato==="cliente" || ((Number(d.quantita)||1)===(Math.round(Number(document.getElementById("pz-quantita")?.value)||1)) && String(d.larghezza||"")===String(Number(document.getElementById("pz-larg")?.value)||"") && String(d.altezza||"")===String(Number(document.getElementById("pz-alt")?.value)||""))));
+  if(dup){ showToast("Questa voce c'è già (stesso fornitore, formato e quantità): aprila e aggiorna il prezzo"); return; }
   const prev = id ? prezzarioFind(id) : null;
   const unita = document.getElementById("pz-unita").value;
   const now = new Date().toISOString();
@@ -17490,10 +17612,11 @@ async function salvaPrezzarioForm(id){
     aggiornatoIl: now
   });
   if(lato==="cliente") Object.assign(x, {quantitaMin: val("pz-qmin"), costoId: val("pz-costo")});
-  else Object.assign(x, {tipo: prezzarioFornitoreConsumabili(fornitore) ? "Consumabile" : (x.tipo==="Consumabile"?"Consumabile":"Prodotto finito"), fornitore, codice: val("pz-codice"), confezione: val("pz-confezione"), link: val("pz-link")});
+  else Object.assign(x, {tipo: prezzarioFornitoreConsumabili(fornitore) ? "Consumabile" : (x.tipo==="Consumabile"?"Consumabile":"Prodotto finito"), fornitore, codice: val("pz-codice"), confezione: val("pz-confezione"), link: val("pz-link"),
+    quantita: Math.max(1, Math.round(Number(val("pz-quantita"))||1)), larghezza: Number(val("pz-larg"))||"", altezza: Number(val("pz-alt"))||""});
   if(!prev){ x.creatoIl = now; x.aggiornatoPrezzoIl = now; }
-  else if(Number(prev.prezzo)!==prezzo || (prev.unita||"pz")!==unita){
-    x.storico = [...(prev.storico||[]), {prezzo:prev.prezzo, unita:prev.unita||"pz", fino:now}];
+  else if(Number(prev.prezzo)!==prezzo || (prev.unita||"pz")!==unita || (Number(prev.quantita)||1)!==(Number(x.quantita)||1)){
+    x.storico = [...(prev.storico||[]), {prezzo:prev.prezzo, unita:prev.unita||"pz", quantita:Number(prev.quantita)||1, fino:now}];
     x.aggiornatoPrezzoIl = now;
   }
   if(await savePrezzarioVoce(x)){ closeModal(); showToast("Prezzo salvato"); }
@@ -17504,6 +17627,7 @@ function duplicaPrezzarioVoce(id){
   const set=(k,v)=>{ const el=document.getElementById(k); if(el) el.value=v||""; };
   set("pz-voce", (x.voce||"")+" (copia)"); set("pz-tipo", x.tipo); set("pz-categoria", x.categoria); set("pz-fornitore", x.fornitore);
   set("pz-prezzo", x.prezzo); set("pz-unita", x.unita||"pz"); set("pz-iva", x.ivaInclusa?"1":"0"); set("pz-confezione", x.confezione); set("pz-link", x.link); set("pz-note", x.note);
+  set("pz-quantita", x.quantita||1); set("pz-larg", x.larghezza); set("pz-alt", x.altezza); prezzarioCalcoliFormHTML();
   set("pz-qmin", x.quantitaMin); set("pz-costo", x.costoId); prezzarioAggiornaMargineForm();
 }
 function eliminaPrezzarioVoce(id){
