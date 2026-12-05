@@ -17173,6 +17173,23 @@ function prezzarioCalcoliFormHTML(){
   if(c.mq) parti.push(`<b>${fmtMoney(c.mq)}</b> al m²`);
   out.innerHTML = parti.length ? "Calcolato: " + parti.join(" · ") : "";
 }
+/* Sezioni (carta, adesivi, banner…): ordine fisso per i più usati, gli altri in ordine alfabetico dopo */
+let prezzarioSezioneFiltro = "";
+const PREZZARIO_SEZIONI_ALIAS = {"pvc adesivo":"Adesivi", "pvc":"Adesivi", "vinili e pellicole":"Adesivi", "carta e supporti":"Carta", "inchiostri e toner":"Inchiostri"};
+const PREZZARIO_SEZIONI_ORDINE = {
+  "Consumabile": ["Carta", "Adesivi", "Banner", "Termotrasferibili", "DTF", "Inchiostri", "Toner", "Pannelli", "Targhe e distanziali", "Espositori", "Filati da ricamo", "Stabilizzatori ricamo", "Packaging", "Ricambi macchine", "Accessori e attrezzi"],
+  "Prodotto finito": ["Biglietti da visita", "Flyer e volantini", "Depliant", "Cartoline e card", "Brochure e menu", "Padel (PVC stampato)", "Forex", "Dibond", "Piuma", "Adesivi", "Calamitati", "Plexiglass", "Stampa grande formato"]
+};
+function prezzarioSezione(x){
+  const c = String(x.categoria||"").trim(); if(!c) return "Altro";
+  return PREZZARIO_SEZIONI_ALIAS[c.toLowerCase()] || c;
+}
+function prezzarioSezioneRank(x){
+  const ord = PREZZARIO_SEZIONI_ORDINE[prezzarioTipoForn(x)] || [];
+  const sz = prezzarioSezione(x).toLowerCase();
+  const i = ord.findIndex(o=>o.toLowerCase()===sz);
+  return i>=0 ? i : (sz==="altro" ? 999 : 500);
+}
 function prezzarioTipoDaFornitore(){
   const f=document.getElementById("pz-fornitore"), t=document.getElementById("pz-tipo"); if(!f||!t) return;
   const v=f.value.trim(); if(!v) return;
@@ -17182,7 +17199,7 @@ const PREZZARIO_TIPI_CLIENTE = ["Prodotto", "Lavorazione", "Servizio", "Grafica"
 const PREZZARIO_CATEGORIE_CLIENTE_BASE = ["Stampa DTF", "Serigrafia", "Ricamo", "Stampa digitale", "Grafica", "Gadget", "Abbigliamento", "Allestimenti", "Spedizioni", "Altro"];
 let prezzarioLato = "fornitore";
 const PREZZARIO_UNITA = ["pz", "confezione", "rotolo", "metro", "mq", "foglio", "litro", "ml", "kg", "cono/rocca", "ora", "a lavoro"];
-const PREZZARIO_CATEGORIE_BASE = ["Carta", "PVC", "Inchiostri", "Toner", "Biglietti da visita", "Depliant", "Volantini", "Brochure e cataloghi", "Adesivi ed etichette", "Banner e striscioni", "DTF", "Vinili e pellicole", "Filati da ricamo", "Stabilizzatori ricamo", "Packaging", "Ricambi macchine", "Stampa conto terzi", "Gadget", "Abbigliamento", "Spedizioni", "Altro"];
+const PREZZARIO_CATEGORIE_BASE = ["Carta", "Adesivi", "Banner", "Termotrasferibili", "DTF", "Inchiostri", "Toner", "Pannelli", "Targhe e distanziali", "Espositori", "Filati da ricamo", "Stabilizzatori ricamo", "Packaging", "Ricambi macchine", "Accessori e attrezzi", "Biglietti da visita", "Flyer e volantini", "Depliant", "Cartoline e card", "Brochure e menu", "Padel (PVC stampato)", "Forex", "Dibond", "Piuma", "Calamitati", "Plexiglass", "Stampa grande formato", "Altro"];
 let prezzarioState = [];
 let PREZZARIO_DB = null;      /* null = non controllato, true = tabella presente, false = manca */
 let prezzarioLoaded = false;
@@ -17302,11 +17319,19 @@ function renderPrezzario(){
     if(prezzarioFornitore && String(x.fornitore||"").toLowerCase()!==prezzarioFornitore.toLowerCase()) return false;
     if(q && !(`${x.voce||""} ${x.categoria||""} ${x.fornitore||""} ${x.codice||""} ${x.note||""}`.toLowerCase().includes(q))) return false;
     return true;
-  }).sort((a,b)=>(prezzarioTipoForn(a)==="Consumabile"?0:1)-(prezzarioTipoForn(b)==="Consumabile"?0:1) || String(a.categoria||"zzz").localeCompare(String(b.categoria||"zzz"),"it") || String(a.fornitore||"").localeCompare(String(b.fornitore||""),"it") || String(a.voce||"").localeCompare(String(b.voce||""),"it"));
+  });
+  /* sezioni disponibili con i filtri attuali (prima di filtrare per sezione) */
+  const sezioniMap = new Map();
+  list.forEach(x=>{ const k=prezzarioTipoForn(x)+"|"+prezzarioSezione(x); const v=sezioniMap.get(k)||{tipo:prezzarioTipoForn(x), nome:prezzarioSezione(x), n:0, rank:prezzarioSezioneRank(x)}; v.n++; sezioniMap.set(k,v); });
+  const sezioni = [...sezioniMap.values()].sort((a,b)=>(a.tipo==="Consumabile"?0:1)-(b.tipo==="Consumabile"?0:1) || a.rank-b.rank || a.nome.localeCompare(b.nome,"it"));
+  if(prezzarioSezioneFiltro && !sezioniMap.has(prezzarioSezioneFiltro)) prezzarioSezioneFiltro = "";
+  const listaSez = prezzarioSezioneFiltro ? list.filter(x=>prezzarioTipoForn(x)+"|"+prezzarioSezione(x)===prezzarioSezioneFiltro) : list.slice();
+  list.length = 0; list.push(...listaSez);
+  list.sort((a,b)=>(prezzarioTipoForn(a)==="Consumabile"?0:1)-(prezzarioTipoForn(b)==="Consumabile"?0:1) || prezzarioSezioneRank(a)-prezzarioSezioneRank(b) || prezzarioSezione(a).localeCompare(prezzarioSezione(b),"it") || String(a.fornitore||"").localeCompare(String(b.fornitore||""),"it") || String(a.voce||"").localeCompare(String(b.voce||""),"it"));
   const nCons = fornState.filter(x=>prezzarioTipoForn(x)==="Consumabile").length;
   const nForn = fornState.length - nCons;
   const nVecchi = fornState.filter(prezzarioVecchio).length;
-  const chip = (k,lab)=>`<button class="btn ${prezzarioFilter===k?"btn-primary":"btn-outline"} btn-sm" onclick="prezzarioFilter='${k}';renderPrezzario()">${lab}</button>`;
+  const chip = (k,lab)=>`<button class="btn ${prezzarioFilter===k?"btn-primary":"btn-outline"} btn-sm" onclick="prezzarioFilter='${k}';prezzarioSezioneFiltro='';renderPrezzario()">${lab}</button>`;
   const fornitori = [...new Set(fornState.map(x=>String(x.fornitore||"").trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"it"));
   const e = escapeHtml;
   root.innerHTML = `${banner}${tabs}
@@ -17324,13 +17349,20 @@ function renderPrezzario(){
         <input id="prezzarioSearchInput" placeholder="Cerca voce, codice, fornitore…" value="${e(prezzarioSearch)}" oninput="prezzarioSearch=this.value;prezzarioRenderKeepFocus()" style="max-width:260px;">
       </div>
     </div>
+    ${sezioni.length>1 || prezzarioSezioneFiltro ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:14px;"><span style="font-weight:700;margin-right:4px;">Sezioni:</span>
+      <button class="btn ${prezzarioSezioneFiltro?"btn-outline":"btn-primary"} btn-sm" onclick="prezzarioSezioneFiltro='';renderPrezzario()">Tutte</button>
+      ${sezioni.map((z,i)=>{ const k=z.tipo+"|"+z.nome; const sep = prezzarioFilter==="tutti" && i>0 && sezioni[i-1].tipo!==z.tipo ? `<span style="width:1px;height:22px;background:#ccc;margin:0 6px;"></span>` : ""; return `${sep}<button class="btn ${prezzarioSezioneFiltro===k?"btn-primary":"btn-outline"} btn-sm" title="${z.tipo==="Consumabile"?"Consumabili":"Prodotti finiti"}" onclick="prezzarioSezioneFiltro=this.dataset.k;renderPrezzario()" data-k="${e(k)}">${e(z.nome)} <span style="opacity:.6;">${z.n}</span></button>`; }).join("")}
+    </div>` : ""}
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Voce</th><th>Categoria</th><th>Fornitore</th><th>Prezzo</th><th>Aggiornato</th><th></th></tr></thead>
+        <thead><tr><th>Voce</th><th>Sezione</th><th>Fornitore</th><th>Prezzo</th><th>Aggiornato</th><th></th></tr></thead>
         <tbody>
           ${list.length ? list.map((x,i)=>{
             const gr = prezzarioTipoForn(x), grPrima = i ? prezzarioTipoForn(list[i-1]) : "";
-            const testata = gr!==grPrima ? `<tr><td colspan="6" style="background:var(--paper,#f6f6f6);font-weight:800;text-transform:uppercase;letter-spacing:.04em;font-size:13px;">${gr==="Consumabile"?"Consumabili":"Prodotti finiti"}</td></tr>` : "";
+            const sz = prezzarioSezione(x), szPrima = i ? prezzarioSezione(list[i-1]) : "";
+            const nSez = list.filter(y=>prezzarioTipoForn(y)===gr && prezzarioSezione(y)===sz).length;
+            const testata = (gr!==grPrima ? `<tr><td colspan="6" style="background:var(--ink,#222);color:#fff;font-weight:800;text-transform:uppercase;letter-spacing:.05em;font-size:13px;">${gr==="Consumabile"?"Consumabili":"Prodotti finiti"}</td></tr>` : "")
+              + (gr!==grPrima || sz!==szPrima ? `<tr><td colspan="6" style="background:var(--paper,#f3f3f3);font-weight:800;font-size:14px;padding-top:12px;">${e(sz)} <span style="font-weight:500;color:var(--muted);font-size:12px;">· ${nSez} ${nSez===1?"voce":"voci"}</span></td></tr>` : "");
             const st = x.storico||[];
             const prima = st.length ? st[st.length-1] : null;
             let diff = "";
@@ -17342,7 +17374,7 @@ function renderPrezzario(){
             const vecchio = prezzarioVecchio(x);
             return `${testata}<tr>
               <td><a href="#" onclick="event.preventDefault();openPrezzarioForm('${x.id}')" style="font-weight:700;">${e(x.voce||"—")}</a><div class="lr-sub">${[prezzarioFormatoLabel(x), x.codice?`cod. ${e(x.codice)}`:"", x.confezione?e(x.confezione):""].filter(Boolean).join(" · ")}</div>${x.note?`<div class="lr-sub">${e(x.note)}</div>`:""}</td>
-              <td>${e(x.categoria||"—")}</td>
+              <td>${e(sz)}</td>
               <td>${e(x.fornitore||"—")}${x.link?` <a href="${e(/^https?:\/\//i.test(x.link)?x.link:"https://"+x.link)}" target="_blank" rel="noopener" title="Apri la pagina del prodotto">↗</a>`:""}</td>
               <td style="white-space:nowrap;">${(()=>{ const c=prezzarioCalcoli(x); const has=x.prezzo!=="" && x.prezzo!==undefined;
                 return `<b>${has ? fmtMoney(x.prezzo) : "—"}</b> <span style="color:var(--muted);">${c.q>1?`per ${c.q} ${e(x.unita||"pz")}`:`/ ${e(x.unita||"pz")}`}</span>${has && c.q>1?`<div style="font-weight:700;">${fmtEuroFine(c.cad)} cad.</div>`:""}${c.mq?`<div style="font-weight:700;color:var(--accent);">${fmtMoney(c.mq)} al m²</div>`:""}`; })()}<div style="font-size:12px;color:var(--muted);">${x.ivaInclusa?"IVA inclusa":"+ IVA"}</div>${diff}</td>
@@ -17436,17 +17468,17 @@ const PREZZARIO_LISTINO_PRESSTIME = [
    preso dall'ultimo acquisto. Rotoli: prezzo al metro lineare con l'altezza del rotolo (formato 100 x altezza → il gestionale calcola il m²).
    Ogni riga: [voce, categoria, quantità, prezzo totale, unità, larghezza cm, altezza cm, note] */
 const PREZZARIO_LISTINO_EURMOMA = [
-  ["PVC adesivo Oracal 651 opaco – colori (bianco, nero, oro met., verde, blu) – rotolo H 126 cm", "PVC adesivo", 1, 6.68, "metro", 100, 126, "Listino 12,14 €/m lineare −45%. A marzo il bianco era 7,89 €/m (−35%)."],
-  ["PVC adesivo traslucido Oracal 8500 oro metallizzato opaco – rotolo H 126 cm", "PVC adesivo", 1, 13.80, "metro", 100, 126, "Listino 21,23 € −35%"],
-  ["Orajet 3164 PVC adesivo permanente bianco lucido o opaco – rotolo H 105 cm", "PVC adesivo", 1, 2.00, "metro", 100, 105, "Prezzo in fattura 1,995 €/m lineare"],
-  ["Orajet 3650 PVC adesivo permanente bianco lucido – rotolo H 105 cm", "PVC adesivo", 1, 4.52, "metro", 100, 105, "Listino 9,61 € −53%"],
-  ["Orajet 3551 PVC polimerico permanente bianco lucido – rotolo H 105 cm", "PVC adesivo", 1, 5.31, "metro", 100, 105, "Listino 11,30 € −53%"],
-  ["Orajet 3551 PVC polimerico R.Air (senza bolle) bianco lucido – rotolo H 105 cm", "PVC adesivo", 1, 8.45, "metro", 100, 105, "Listino 13,00 € −35%"],
-  ["One Way rimovibile 160 micron (vetrofania microforata) – rotolo H 107 cm", "PVC adesivo", 1, 7.30, "metro", 100, 107, "Listino 11,24 € −35%"],
-  ["Adesivo smerigliato silver 51.121 RA – rotolo H 122 cm", "PVC adesivo", 1, 13.50, "metro", 100, 122, "Versione senza RA: 12,00 €/m (aprile)"],
-  ["Adesivo smerigliato silver 51.121 RA – rotolo H 152 cm", "PVC adesivo", 1, 16.82, "metro", 100, 152, ""],
-  ["Cover Styl NF32 legno light (pellicola effetto legno) – rotolo H 122 cm", "PVC adesivo", 1, 27.75, "metro", 100, 122, "Listino 55,50 € −50%"],
-  ["Application tape A/Tape PE goffrato – rotolo 122 cm x 100 m", "PVC adesivo", 1, 177.61, "rotolo", 10000, 122, "Circa 1,78 € al metro lineare. Listino 355,21 € −50%"],
+  ["PVC adesivo Oracal 651 opaco – colori (bianco, nero, oro met., verde, blu) – rotolo H 126 cm", "Adesivi", 1, 6.68, "metro", 100, 126, "Listino 12,14 €/m lineare −45%. A marzo il bianco era 7,89 €/m (−35%)."],
+  ["PVC adesivo traslucido Oracal 8500 oro metallizzato opaco – rotolo H 126 cm", "Adesivi", 1, 13.80, "metro", 100, 126, "Listino 21,23 € −35%"],
+  ["Orajet 3164 PVC adesivo permanente bianco lucido o opaco – rotolo H 105 cm", "Adesivi", 1, 2.00, "metro", 100, 105, "Prezzo in fattura 1,995 €/m lineare"],
+  ["Orajet 3650 PVC adesivo permanente bianco lucido – rotolo H 105 cm", "Adesivi", 1, 4.52, "metro", 100, 105, "Listino 9,61 € −53%"],
+  ["Orajet 3551 PVC polimerico permanente bianco lucido – rotolo H 105 cm", "Adesivi", 1, 5.31, "metro", 100, 105, "Listino 11,30 € −53%"],
+  ["Orajet 3551 PVC polimerico R.Air (senza bolle) bianco lucido – rotolo H 105 cm", "Adesivi", 1, 8.45, "metro", 100, 105, "Listino 13,00 € −35%"],
+  ["One Way rimovibile 160 micron (vetrofania microforata) – rotolo H 107 cm", "Adesivi", 1, 7.30, "metro", 100, 107, "Listino 11,24 € −35%"],
+  ["Adesivo smerigliato silver 51.121 RA – rotolo H 122 cm", "Adesivi", 1, 13.50, "metro", 100, 122, "Versione senza RA: 12,00 €/m (aprile)"],
+  ["Adesivo smerigliato silver 51.121 RA – rotolo H 152 cm", "Adesivi", 1, 16.82, "metro", 100, 152, ""],
+  ["Cover Styl NF32 legno light (pellicola effetto legno) – rotolo H 122 cm", "Adesivi", 1, 27.75, "metro", 100, 122, "Listino 55,50 € −50%"],
+  ["Application tape A/Tape PE goffrato – rotolo 122 cm x 100 m", "Adesivi", 1, 177.61, "rotolo", 10000, 122, "Circa 1,78 € al metro lineare. Listino 355,21 € −50%"],
 
   ["Carta bianca opaca solvente 3689 130 gr – rotolo H 107 cm", "Carta", 1, 1.68, "metro", 100, 107, "Listino 3,36 € −50%"],
   ["Carta blue back ecosolvente 3016 115 gr (affissioni) – rotolo H 107 cm", "Carta", 1, 0.88, "metro", 100, 107, "Listino 1,75 € −50%"],
@@ -17582,7 +17614,7 @@ function openPrezzarioForm(id, latoForzato){
     <div class="form-grid">
       <div class="field" style="grid-column:1/-1;"><label>Voce *</label><input id="pz-voce" placeholder="es. Inchiostro DTF bianco 1 litro" value="${e(x?x.voce||"":"")}"></div>
       <div class="field"><label>Tipo</label><select id="pz-tipo">${PREZZARIO_TIPI.map(t=>`<option ${tipo===t?"selected":""}>${t}</option>`).join("")}</select></div>
-      <div class="field"><label>Categoria</label><input id="pz-categoria" list="pz-categorie" placeholder="es. Inchiostri e toner" value="${e(x?x.categoria||"":"")}"><datalist id="pz-categorie">${prezzarioCategorie("fornitore").map(c=>`<option value="${e(c)}">`).join("")}</datalist></div>
+      <div class="field"><label>Sezione</label><input id="pz-categoria" list="pz-categorie" placeholder="es. Carta, Adesivi, Banner…" value="${e(x?x.categoria||"":"")}"><datalist id="pz-categorie">${prezzarioCategorie("fornitore").map(c=>`<option value="${e(c)}">`).join("")}</datalist></div>
       <div class="field"><label>Fornitore</label><input id="pz-fornitore" list="pz-fornitori" placeholder="Scegli o scrivi il fornitore" onchange="prezzarioTipoDaFornitore()" oninput="prezzarioTipoDaFornitore()" value="${e(x?x.fornitore||"":"")}"><datalist id="pz-fornitori">${prezzarioFornitori().map(f=>`<option value="${e(f)}">`).join("")}</datalist></div>
       <div class="field"><label>Codice articolo del fornitore</label><input id="pz-codice" placeholder="facoltativo" value="${e(x?x.codice||"":"")}"></div>
       <div class="field"><label>Quantità</label><input id="pz-quantita" type="number" min="1" step="1" value="${e(String((x&&x.quantita)||1))}" oninput="prezzarioCalcoliFormHTML()"></div>
