@@ -3134,6 +3134,7 @@
     <section class="view" id="view-spese"></section>
     <section class="view" id="view-costiFissi"></section>
     <section class="view" id="view-domini"></section>
+    <section class="view" id="view-prezzario"></section>
     <section class="view" id="view-entrate"></section>
     <section class="view" id="view-entrateUscite"></section>
     <section class="view" id="view-posta"></section>
@@ -5373,6 +5374,7 @@ const NAV = [
   {id:"flusso", label:"Flusso di lavoro", icon:"⇶", subtitle:"Stato dei lavori per fase", group:"Operativa"},
   {id:"ricami", label:"Ricami", icon:"✣", subtitle:"Felpe per reparti e altri ricami: coda, tempo previsto e tempo reale", group:"Operativa"},
   {id:"magazzino", label:"Magazzino", icon:"▥", subtitle:"Solo giacenze reali disponibili", group:"Operativa"},
+  {id:"prezzario", label:"Prezzario", icon:"€", subtitle:"Prezzi dei consumabili e dei fornitori", group:"Operativa"},
   {id:"lavoriCompletatiMenu", label:"Lavori completati", icon:"✓", subtitle:"Da consegnare, completati recenti e crediti da incassare", group:"Operativa", goto:"lavoriCompletati"},
   {id:"lavoriCompletati", label:"LAVORI COMPLETATI E CREDITI APERTI", icon:"✓", subtitle:"Da consegnare, completati recenti e crediti da incassare", group:"Dashboard", hidden:true},
 
@@ -5853,6 +5855,7 @@ function renderTopbarActions(){
     spese: `<button class="btn btn-primary" onclick="toggleForm('expenseForm')">+ Nuova spesa</button>`,
     costiFissi: currentUser&&currentUser.role==="admin" ? `<button class="btn btn-primary" onclick="toggleForm('fixedCostForm')">+ Nuovo costo fisso</button>` : ``,
     entrate: `<button class="btn btn-primary" onclick="toggleForm('incomeForm')">+ Nuova entrata</button>`,
+    prezzario: `<button class="btn btn-primary" onclick="openPrezzarioForm()">+ NUOVO PREZZO</button>`,
     domini: `<button class="btn btn-outline" onclick="openDominiImport()">⇪ Importa da SiteGround</button> <button class="btn btn-primary" onclick="openDominioForm()">+ Nuovo dominio</button>`,
     entrateUscite: `<button class="btn btn-outline" onclick="openEuForm('entrata')">+ Nuova entrata</button> <button class="btn btn-primary" onclick="openEuForm('spesa')">+ Nuova spesa</button>`,
     posta: `<button class="btn btn-primary" onclick="loadGmailMessages(true)">↻ Aggiorna posta</button>`,
@@ -5867,7 +5870,7 @@ function renderTopbarActions(){
 function renderCurrentView(){
   ({dashboard:renderDashboard, note:renderNote, clienti:renderClienti,
     ordini:renderOrdini, flusso:renderFlusso,
-    magazzino:renderMagazzino, ricami:renderRicami, lavoriCompletati:renderLavoriCompletati, dropbox:renderDropbox, incassi:renderIncassi, spese:renderSpese, costiFissi:renderCostiFissi, domini:renderDomini, entrate:renderEntrate, entrateUscite:renderEntrateUscite,
+    magazzino:renderMagazzino, ricami:renderRicami, lavoriCompletati:renderLavoriCompletati, dropbox:renderDropbox, incassi:renderIncassi, spese:renderSpese, costiFissi:renderCostiFissi, domini:renderDomini, prezzario:renderPrezzario, entrate:renderEntrate, entrateUscite:renderEntrateUscite,
     posta:renderPosta, whatsapp:renderWhatsapp, instagram:renderInstagram, leads:renderLeads, leadOrdine:renderLeadOrdine})[currentView]();
 }
 let clientFormOpen = false;
@@ -17114,6 +17117,275 @@ async function deleteFixedCost(id){
   });
 }
 
+
+/* ============ PREZZARIO (consumabili e prezzi dei fornitori) ============
+   Elenco dei prezzi di acquisto: consumabili (inchiostri, carta, DTF, filati…) e prodotti/servizi dei fornitori.
+   Solo consultazione: questi prezzi NON entrano in incassi, spese o totali.
+   Quando cambi un prezzo, quello vecchio resta nello storico della voce.
+   I dati stanno nella tabella Supabase "prezzario"; se la tabella non c'è ancora restano su questo computer. */
+const PREZZARIO_TABLE = "prezzario";
+const PREZZARIO_LOCAL_KEY = "prezzarioLocal";
+const PREZZARIO_SQL = `create table if not exists public.prezzario (
+  id text primary key,
+  dati jsonb not null default '{}'::jsonb,
+  creato_il timestamptz default now(),
+  aggiornato_il timestamptz default now()
+);
+alter table public.prezzario enable row level security;
+drop policy if exists "prezzario_utenti" on public.prezzario;
+create policy "prezzario_utenti" on public.prezzario for all to authenticated using (true) with check (true);
+grant select, insert, update, delete on public.prezzario to authenticated;
+alter publication supabase_realtime add table public.prezzario;`;
+const PREZZARIO_TIPI = ["Consumabile", "Prodotto fornitore", "Servizio fornitore"];
+const PREZZARIO_UNITA = ["pz", "confezione", "rotolo", "metro", "mq", "foglio", "litro", "ml", "kg", "cono/rocca", "ora", "a lavoro"];
+const PREZZARIO_CATEGORIE_BASE = ["Inchiostri e toner", "Carta e supporti", "DTF", "Vinili e pellicole", "Filati da ricamo", "Stabilizzatori ricamo", "Packaging", "Ricambi macchine", "Stampa conto terzi", "Gadget", "Abbigliamento", "Spedizioni", "Altro"];
+let prezzarioState = [];
+let PREZZARIO_DB = null;      /* null = non controllato, true = tabella presente, false = manca */
+let prezzarioLoaded = false;
+let prezzarioRealtimeOn = false;
+let prezzarioFilter = "tutti";
+let prezzarioFornitore = "";
+let prezzarioSearch = "";
+
+function prezzarioLocalRead(){ try{ const a=JSON.parse(localStorage.getItem(PREZZARIO_LOCAL_KEY)||"[]"); return Array.isArray(a)?a:[]; }catch(e){ return []; } }
+function prezzarioLocalWrite(list){ try{ localStorage.setItem(PREZZARIO_LOCAL_KEY, JSON.stringify(list)); }catch(e){} }
+function prezzarioFromRow(r){ const d=(r&&r.dati)||{}; return Object.assign({storico:[]}, d, {id:r.id, creatoIl:r.creato_il||d.creatoIl||""}); }
+function prezzarioToRow(x){ const d=Object.assign({}, x); delete d.id; return {id:x.id, dati:d, aggiornato_il:new Date().toISOString()}; }
+function prezzarioFind(id){ return prezzarioState.find(x=>x.id===id); }
+
+async function loadPrezzario(){
+  try{
+    const {data, error} = await sb.from(PREZZARIO_TABLE).select("*");
+    if(error) throw error;
+    PREZZARIO_DB = true;
+    prezzarioState = (data||[]).map(prezzarioFromRow);
+    const locali = prezzarioLocalRead().filter(l=>!prezzarioState.some(x=>x.id===l.id));
+    if(locali.length){
+      const {error:e2} = await sb.from(PREZZARIO_TABLE).upsert(locali.map(prezzarioToRow));
+      if(!e2){ prezzarioState.push(...locali); prezzarioLocalWrite([]); }
+    } else prezzarioLocalWrite([]);
+    prezzarioSubscribe();
+  }catch(e){
+    PREZZARIO_DB = false;
+    prezzarioState = prezzarioLocalRead();
+  }
+  prezzarioLoaded = true;
+}
+function prezzarioSubscribe(){
+  if(prezzarioRealtimeOn || !PREZZARIO_DB) return;
+  prezzarioRealtimeOn = true;
+  try{
+    sb.channel("prezzario-changes")
+      .on("postgres_changes", {event:"*", schema:"public", table:PREZZARIO_TABLE}, payload=>{
+        if(payload.eventType==="DELETE") prezzarioState = prezzarioState.filter(x=>x.id!==payload.old.id);
+        else {
+          const l = prezzarioFromRow(payload.new);
+          const i = prezzarioState.findIndex(x=>x.id===l.id);
+          if(i>=0) prezzarioState[i]=l; else prezzarioState.push(l);
+        }
+        if(currentView==="prezzario") requestSafeCurrentViewRender();
+      })
+      .subscribe();
+  }catch(e){}
+}
+async function savePrezzarioVoce(x){
+  const i = prezzarioState.findIndex(d=>d.id===x.id);
+  if(i>=0) prezzarioState[i]=x; else prezzarioState.push(x);
+  if(PREZZARIO_DB){
+    const {error} = await sb.from(PREZZARIO_TABLE).upsert(prezzarioToRow(x));
+    if(error){ console.error("Errore salvataggio prezzario", error); showToast("Errore nel salvataggio del prezzo: riprova"); return false; }
+    return true;
+  }
+  prezzarioLocalWrite(prezzarioState);
+  return true;
+}
+function copyPrezzarioSql(){
+  const done = () => showToast("Script SQL copiato");
+  try{ navigator.clipboard.writeText(PREZZARIO_SQL).then(done, () => prompt("Copia lo script SQL:", PREZZARIO_SQL)); }
+  catch(e){ prompt("Copia lo script SQL:", PREZZARIO_SQL); }
+}
+function prezzarioFornitori(){
+  const base = (typeof FORNITORI_ESTERNI!=="undefined" ? FORNITORI_ESTERNI : []).concat(["Action Wear"]);
+  const usati = prezzarioState.map(x=>String(x.fornitore||"").trim()).filter(Boolean);
+  const seen = new Set(); const out = [];
+  [...usati, ...base].forEach(f=>{ const k=f.toLowerCase(); if(!seen.has(k)){ seen.add(k); out.push(f); } });
+  return out.sort((a,b)=>a.localeCompare(b,"it"));
+}
+function prezzarioCategorie(){
+  const usate = prezzarioState.map(x=>String(x.categoria||"").trim()).filter(Boolean);
+  const seen = new Set(); const out = [];
+  [...PREZZARIO_CATEGORIE_BASE, ...usate].forEach(c=>{ const k=c.toLowerCase(); if(!seen.has(k)){ seen.add(k); out.push(c); } });
+  return out;
+}
+function prezzarioDataIso(x){ return String(x.aggiornatoPrezzoIl || x.creatoIl || "").slice(0,10); }
+function prezzarioVecchio(x){
+  const d = prezzarioDataIso(x); if(!d) return false;
+  const t = new Date(d+"T00:00:00"); return (Date.now()-t.getTime()) > 365*86400000;
+}
+
+/* ---- Vista principale ---- */
+function renderPrezzario(){
+  const root = document.getElementById("view-prezzario"); if(!root) return;
+  if(!prezzarioLoaded){
+    root.innerHTML = `<div class="card"><p class="helptext" style="margin:0;">Caricamento prezzario…</p></div>`;
+    loadPrezzario().then(()=>{ if(currentView==="prezzario") renderPrezzario(); });
+    return;
+  }
+  const banner = PREZZARIO_DB===false ? `<div style="background:#FFF6E5;border:1px solid #F0D9A8;border-radius:12px;padding:14px 16px;margin-bottom:16px;">
+      <strong>Serve una modifica una tantum al database</strong>
+      <p style="margin:6px 0 10px;color:#6B5A2A;">Per ora i prezzi restano salvati <b>solo su questo computer</b>. Per vederli da tutti i dispositivi apri Supabase → <b>SQL Editor</b>, incolla lo script e premi <b>Run</b>, poi ricarica: i prezzi già inseriti verranno spostati online da soli.</p>
+      <button class="btn btn-outline btn-sm" onclick="copyPrezzarioSql()">COPIA SCRIPT SQL</button>
+    </div>` : "";
+  const q = prezzarioSearch.trim().toLowerCase();
+  const list = prezzarioState.filter(x=>{
+    if(prezzarioFilter==="consumabili" && x.tipo!=="Consumabile") return false;
+    if(prezzarioFilter==="fornitori" && x.tipo==="Consumabile") return false;
+    if(prezzarioFornitore && String(x.fornitore||"").toLowerCase()!==prezzarioFornitore.toLowerCase()) return false;
+    if(q && !(`${x.voce||""} ${x.categoria||""} ${x.fornitore||""} ${x.codice||""} ${x.note||""}`.toLowerCase().includes(q))) return false;
+    return true;
+  }).sort((a,b)=>String(a.categoria||"zzz").localeCompare(String(b.categoria||"zzz"),"it") || String(a.voce||"").localeCompare(String(b.voce||""),"it"));
+  const nCons = prezzarioState.filter(x=>x.tipo==="Consumabile").length;
+  const nForn = prezzarioState.length - nCons;
+  const nVecchi = prezzarioState.filter(prezzarioVecchio).length;
+  const chip = (k,lab)=>`<button class="btn ${prezzarioFilter===k?"btn-primary":"btn-outline"} btn-sm" onclick="prezzarioFilter='${k}';renderPrezzario()">${lab}</button>`;
+  const fornitori = [...new Set(prezzarioState.map(x=>String(x.fornitore||"").trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"it"));
+  const e = escapeHtml;
+  root.innerHTML = `${banner}
+    <div class="grid grid-auto" style="margin-bottom:18px;">
+      <div class="card stat clickable" onclick="prezzarioFilter='tutti';renderPrezzario()"><p class="stat-label">Voci nel prezzario</p><p class="stat-value">${prezzarioState.length}</p><p class="stat-sub">${fornitori.length} ${fornitori.length===1?"fornitore":"fornitori"}</p></div>
+      <div class="card stat clickable" onclick="prezzarioFilter='consumabili';renderPrezzario()"><p class="stat-label">Consumabili</p><p class="stat-value">${nCons}</p><p class="stat-sub">inchiostri, carta, filati…</p></div>
+      <div class="card stat clickable" onclick="prezzarioFilter='fornitori';renderPrezzario()"><p class="stat-label">Prodotti e servizi dei fornitori</p><p class="stat-value">${nForn}</p><p class="stat-sub">prezzi di acquisto</p></div>
+      <div class="card stat"><p class="stat-label">Prezzi da ricontrollare</p><p class="stat-value" style="${nVecchi?'color:var(--warn)':''}">${nVecchi}</p><p class="stat-sub">non aggiornati da più di un anno</p></div>
+    </div>
+    <div class="card" style="margin-bottom:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">${chip("tutti","Tutti")}${chip("consumabili","Consumabili")}${chip("fornitori","Fornitori")}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <select onchange="prezzarioFornitore=this.value;renderPrezzario()" style="max-width:200px;"><option value="">Tutti i fornitori</option>${fornitori.map(f=>`<option value="${e(f)}" ${f.toLowerCase()===prezzarioFornitore.toLowerCase()?"selected":""}>${e(f)}</option>`).join("")}</select>
+        <input id="prezzarioSearchInput" placeholder="Cerca voce, codice, fornitore…" value="${e(prezzarioSearch)}" oninput="prezzarioSearch=this.value;prezzarioRenderKeepFocus()" style="max-width:260px;">
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Voce</th><th>Categoria</th><th>Fornitore</th><th>Prezzo</th><th>Aggiornato</th><th></th></tr></thead>
+        <tbody>
+          ${list.length ? list.map(x=>{
+            const st = x.storico||[];
+            const prima = st.length ? st[st.length-1] : null;
+            let diff = "";
+            if(prima && Number(prima.prezzo)>0 && x.prezzo!=="" && x.prezzo!==undefined){
+              const p = (Number(x.prezzo)-Number(prima.prezzo))/Number(prima.prezzo)*100;
+              if(Math.abs(p)>=0.5) diff = `<div style="font-size:12px;font-weight:700;color:${p>0?"var(--danger)":"var(--ok)"};" title="Prima: ${e(fmtMoney(prima.prezzo))}">${p>0?"▲":"▼"} ${Math.abs(p).toFixed(0)}% (prima ${fmtMoney(prima.prezzo)})</div>`;
+            }
+            const vecchio = prezzarioVecchio(x);
+            return `<tr>
+              <td><a href="#" onclick="event.preventDefault();openPrezzarioForm('${x.id}')" style="font-weight:700;">${e(x.voce||"—")}</a><div class="lr-sub">${e(x.tipo||"")}${x.codice?` · cod. ${e(x.codice)}`:""}${x.confezione?` · ${e(x.confezione)}`:""}</div>${x.note?`<div class="lr-sub">${e(x.note)}</div>`:""}</td>
+              <td>${e(x.categoria||"—")}</td>
+              <td>${e(x.fornitore||"—")}${x.link?` <a href="${e(/^https?:\/\//i.test(x.link)?x.link:"https://"+x.link)}" target="_blank" rel="noopener" title="Apri la pagina del prodotto">↗</a>`:""}</td>
+              <td style="white-space:nowrap;"><b>${x.prezzo!=="" && x.prezzo!==undefined ? fmtMoney(x.prezzo) : "—"}</b> <span style="color:var(--muted);">/ ${e(x.unita||"pz")}</span><div style="font-size:12px;color:var(--muted);">${x.ivaInclusa?"IVA inclusa":"+ IVA"}</div>${diff}</td>
+              <td style="${vecchio?"color:var(--warn);font-weight:600;":""}">${fmtDate(prezzarioDataIso(x))}${vecchio?`<div style="font-size:12px;">da ricontrollare</div>`:""}</td>
+              <td style="white-space:nowrap;text-align:right;"><button class="btn btn-ghost btn-sm" title="Modifica" onclick="openPrezzarioForm('${x.id}')">✎</button></td>
+            </tr>`;
+          }).join("") : `<tr><td colspan="6" class="empty">${prezzarioState.length?"Nessuna voce con questo filtro.":`Il prezzario è vuoto.<div style="margin-top:12px;"><button class="btn btn-primary" onclick="openPrezzarioForm()">+ Aggiungi il primo prezzo</button></div>`}</td></tr>`}
+        </tbody>
+      </table>
+    </div>
+    <p class="helptext" style="margin-top:12px;">Il prezzario serve solo da promemoria dei prezzi di acquisto: non entra negli incassi, nelle spese o nei totali. Quando cambi un prezzo, quello vecchio resta nello storico della voce.</p>
+  `;
+}
+function prezzarioRenderKeepFocus(){
+  const el=document.getElementById("prezzarioSearchInput"); const pos=el?el.selectionStart:null;
+  renderPrezzario();
+  const n=document.getElementById("prezzarioSearchInput"); if(n){ n.focus(); if(pos!==null) n.setSelectionRange(pos,pos); }
+}
+
+/* ---- Scheda voce (nuova / modifica) ---- */
+function openPrezzarioForm(id){
+  const x = id ? prezzarioFind(id) : null;
+  const e = escapeHtml;
+  const tipo = (x&&x.tipo) || (prezzarioFilter==="fornitori" ? "Prodotto fornitore" : "Consumabile");
+  const unita = (x&&x.unita) || "pz";
+  const unitaList = PREZZARIO_UNITA.includes(unita) ? PREZZARIO_UNITA : [...PREZZARIO_UNITA, unita];
+  const storico = (x && x.storico) || [];
+  document.getElementById("modalBody").innerHTML = `
+    <button class="close-x" onclick="closeModal()">×</button>
+    <h2 style="margin-bottom:14px;">${x?"Modifica prezzo":"Nuovo prezzo"}</h2>
+    <div class="form-grid">
+      <div class="field" style="grid-column:1/-1;"><label>Voce *</label><input id="pz-voce" placeholder="es. Inchiostro DTF bianco 1 litro" value="${e(x?x.voce||"":"")}"></div>
+      <div class="field"><label>Tipo</label><select id="pz-tipo">${PREZZARIO_TIPI.map(t=>`<option ${tipo===t?"selected":""}>${t}</option>`).join("")}</select></div>
+      <div class="field"><label>Categoria</label><input id="pz-categoria" list="pz-categorie" placeholder="es. Inchiostri e toner" value="${e(x?x.categoria||"":"")}"><datalist id="pz-categorie">${prezzarioCategorie().map(c=>`<option value="${e(c)}">`).join("")}</datalist></div>
+      <div class="field"><label>Fornitore</label><input id="pz-fornitore" list="pz-fornitori" placeholder="Scegli o scrivi il fornitore" value="${e(x?x.fornitore||"":"")}"><datalist id="pz-fornitori">${prezzarioFornitori().map(f=>`<option value="${e(f)}">`).join("")}</datalist></div>
+      <div class="field"><label>Codice articolo del fornitore</label><input id="pz-codice" placeholder="facoltativo" value="${e(x?x.codice||"":"")}"></div>
+      <div class="field"><label>Prezzo (€) *</label><input id="pz-prezzo" type="number" min="0" step="0.01" value="${x&&x.prezzo!==undefined?e(String(x.prezzo)):""}"></div>
+      <div class="field"><label>Al / alla</label><select id="pz-unita">${unitaList.map(u=>`<option ${unita===u?"selected":""}>${e(u)}</option>`).join("")}</select></div>
+      <div class="field"><label>IVA</label><select id="pz-iva"><option value="0" ${x&&x.ivaInclusa?"":"selected"}>Prezzo + IVA</option><option value="1" ${x&&x.ivaInclusa?"selected":""}>IVA inclusa</option></select></div>
+      <div class="field"><label>Confezione / quantità minima</label><input id="pz-confezione" placeholder="es. scatola da 50 pz" value="${e(x?x.confezione||"":"")}"></div>
+      <div class="field" style="grid-column:1/-1;"><label>Link al prodotto (facoltativo)</label><input id="pz-link" placeholder="https://…" value="${e(x?x.link||"":"")}"></div>
+      <div class="field" style="grid-column:1/-1;"><label>Note</label><textarea id="pz-note" rows="2" placeholder="es. sconto sopra le 10 confezioni, tempi di consegna…">${e(x?x.note||"":"")}</textarea></div>
+    </div>
+    ${storico.length ? `<h3 style="margin:16px 0 8px;font-size:15px;">Prezzi precedenti</h3>
+      <div class="table-wrap"><table><thead><tr><th>Valido fino al</th><th>Prezzo</th></tr></thead><tbody>
+      ${[...storico].reverse().map(s=>`<tr><td>${fmtDate(String(s.fino||"").slice(0,10))}</td><td>${fmtMoney(s.prezzo)} / ${e(s.unita||unita)}</td></tr>`).join("")}
+      </tbody></table></div>` : ""}
+    <div class="form-actions" style="margin-top:18px;">
+      <button class="btn btn-primary" onclick="salvaPrezzarioForm('${x?x.id:""}')">Salva</button>
+      <button class="btn btn-outline" onclick="closeModal()">Annulla</button>
+      ${x ? `<button class="btn btn-outline" onclick="duplicaPrezzarioVoce('${x.id}')" title="Crea una voce simile partendo da questa">⧉ Duplica</button>
+      <button class="btn btn-ghost" style="color:var(--danger);margin-left:auto;" onclick="eliminaPrezzarioVoce('${x.id}')">🗑 Elimina</button>` : ""}
+    </div>`;
+  document.getElementById("modalBackdrop").classList.add("open");
+  setTimeout(()=>document.getElementById("pz-voce")?.focus(), 50);
+}
+async function salvaPrezzarioForm(id){
+  const voce = document.getElementById("pz-voce").value.trim();
+  if(!voce){ showToast("Scrivi il nome della voce"); return; }
+  const prezzoRaw = document.getElementById("pz-prezzo").value;
+  if(prezzoRaw===""){ showToast("Inserisci il prezzo"); return; }
+  const prezzo = Math.max(0, Number(prezzoRaw)||0);
+  const fornitore = document.getElementById("pz-fornitore").value.trim();
+  const dup = prezzarioState.find(d=>d.id!==id && String(d.voce||"").trim().toLowerCase()===voce.toLowerCase() && String(d.fornitore||"").trim().toLowerCase()===fornitore.toLowerCase());
+  if(dup){ showToast("Questa voce c'è già per lo stesso fornitore: aprila e aggiorna il prezzo"); return; }
+  const prev = id ? prezzarioFind(id) : null;
+  const unita = document.getElementById("pz-unita").value;
+  const now = new Date().toISOString();
+  const x = Object.assign({storico:[]}, prev||{}, {
+    id: prev ? prev.id : uid(),
+    voce,
+    tipo: document.getElementById("pz-tipo").value,
+    categoria: document.getElementById("pz-categoria").value.trim(),
+    fornitore,
+    codice: document.getElementById("pz-codice").value.trim(),
+    prezzo,
+    unita,
+    ivaInclusa: document.getElementById("pz-iva").value==="1",
+    confezione: document.getElementById("pz-confezione").value.trim(),
+    link: document.getElementById("pz-link").value.trim(),
+    note: document.getElementById("pz-note").value.trim(),
+    aggiornatoIl: now
+  });
+  if(!prev){ x.creatoIl = now; x.aggiornatoPrezzoIl = now; }
+  else if(Number(prev.prezzo)!==prezzo || (prev.unita||"pz")!==unita){
+    x.storico = [...(prev.storico||[]), {prezzo:prev.prezzo, unita:prev.unita||"pz", fino:now}];
+    x.aggiornatoPrezzoIl = now;
+  }
+  if(await savePrezzarioVoce(x)){ closeModal(); showToast("Prezzo salvato"); }
+}
+function duplicaPrezzarioVoce(id){
+  const x = prezzarioFind(id); if(!x) return;
+  openPrezzarioForm();
+  const set=(k,v)=>{ const el=document.getElementById(k); if(el) el.value=v||""; };
+  set("pz-voce", (x.voce||"")+" (copia)"); set("pz-tipo", x.tipo); set("pz-categoria", x.categoria); set("pz-fornitore", x.fornitore);
+  set("pz-prezzo", x.prezzo); set("pz-unita", x.unita||"pz"); set("pz-iva", x.ivaInclusa?"1":"0"); set("pz-confezione", x.confezione); set("pz-link", x.link); set("pz-note", x.note);
+}
+function eliminaPrezzarioVoce(id){
+  const x = prezzarioFind(id); if(!x) return;
+  askConfirm(`Eliminare «${escapeHtml(x.voce||"")}» dal prezzario?`, async ()=>{
+    prezzarioState = prezzarioState.filter(d=>d.id!==id);
+    if(PREZZARIO_DB){ const {error}=await sb.from(PREZZARIO_TABLE).delete().eq("id",id); if(error) showToast("Errore nell'eliminazione: riprova"); }
+    else prezzarioLocalWrite(prezzarioState);
+    closeModal();
+    showToast("Voce eliminata");
+  });
+}
 
 /* ============ RINNOVI DOMINI (SiteGround) ============
    Domini e hosting pagati a SiteGround e poi rifatturati ai clienti.
