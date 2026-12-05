@@ -17341,7 +17341,10 @@ function renderPrezzario(){
       <div class="card stat clickable" onclick="prezzarioFilter='fornitori';renderPrezzario()"><p class="stat-label">Prodotti finiti</p><p class="stat-value">${nForn}</p><p class="stat-sub">biglietti da visita, depliant…</p></div>
       <div class="card stat"><p class="stat-label">Prezzi da ricontrollare</p><p class="stat-value" style="${nVecchi?'color:var(--warn)':''}">${nVecchi}</p><p class="stat-sub">non aggiornati da più di un anno</p></div>
     </div>
-    ${prezzarioListiniMancanti().map(l=>`<div class="card" style="margin-bottom:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;background:#F3F8FF;"><span><b>Listino ${e(l.fornitore)} pronto</b> · ${l.righe().length} voci ${e(l.descr)}.</span><button class="btn btn-primary btn-sm" onclick="caricaListinoPrezzario('${l.key}')">⇩ Carica il listino ${e(l.fornitore)}</button></div>`).join("")}
+    ${prezzarioListiniMancanti().length ? `<div class="card" style="margin-bottom:14px;background:#F3F8FF;">
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:8px;"><b>Listini pronti da caricare</b>${prezzarioListiniMancanti().length>1?`<button class="btn btn-primary btn-sm" onclick="caricaTuttiListiniPrezzario()">⇩ Carica tutti (${prezzarioListiniMancanti().length})</button>`:""}</div>
+      ${prezzarioListiniMancanti().map(l=>`<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:6px 0;border-top:1px solid #DCE8F7;"><span><b>${e(l.fornitore)}</b> · ${l.righe().length} voci ${e(l.descr)}.</span><button class="btn btn-outline btn-sm" onclick="caricaListinoPrezzario('${l.key}')">⇩ Carica ${e(l.fornitore)}</button></div>`).join("")}
+    </div>` : ""}
     <div class="card" style="margin-bottom:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;">
       <div style="display:flex;gap:6px;flex-wrap:wrap;">${chip("tutti","Tutti")}${chip("consumabili","Consumabili")}${chip("fornitori","Prodotti finiti")}</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -17517,13 +17520,82 @@ const PREZZARIO_LISTINO_EURMOMA = [
   ["Lame Olfa 9 mm angolo 30° – confezione 10 lame", "Accessori e attrezzi", 1, 7.00, "confezione", "", "", "Listino 14 € −50%"],
   ["Spese di trasporto per ordine", "Accessori e attrezzi", 1, 12.00, "a lavoro", "", "", "Per ordini voluminosi anche 20 €"]
 ];
+/* Listini dei fornitori di consumabili ricavati dalle fatture d'acquisto: prezzo netto a noi (già scontato) dell'ultimo acquisto.
+   Ogni riga: [voce, sezione, quantità, prezzo totale, unità, larghezza cm, altezza cm, note] — stesso formato del listino Eurmoma. */
+const PREZZARIO_LISTINO_DUECI = [
+  ["Inchiostro Epson UltraChrome DG2 per F2200 – 800 ml (bianco, ciano, magenta, giallo, nero)", "Inchiostri", 1, 234.65, "pz", "", "", "Listino 247 € −5% (marzo 2026). Circa 0,29 € al ml"],
+  ["Maintenance liquid UltraChrome DG2 per Epson F2200 – 800 ml", "Inchiostri", 1, 28.00, "pz", "", "", ""],
+  ["Cleaning liquid UltraChrome DG2 per Epson F2200 – 800 ml", "Inchiostri", 1, 28.00, "pz", "", "", "Ultimo acquisto maggio 2025"],
+  ["Set pulizia testine Epson SC-F2200", "Inchiostri", 1, 76.00, "pz", "", "", ""],
+  ["Primer pretrattamento capi per Epson SC-F", "Inchiostri", 1, 31.90, "litro", "", "", "Ultimo acquisto agosto 2024"],
+  ["Film PET DTF Dueci matt/matt High Quality – rotolo 60 cm x 100 m", "DTF", 1, 83.25, "rotolo", 10000, 60, "In fattura al m²: listino 1,85 €/m² −25% = 1,39 €/m². Circa 0,83 € al metro lineare"],
+  ["Film PET DTF Dueci matt/matt stacco caldo/freddo – rotolo 30 cm x 100 m", "DTF", 1, 81.00, "rotolo", 10000, 30, "In fattura 2,70 €/m². Circa 0,81 € al metro lineare. Ultimo acquisto 2024 (versione HD: 64 € a rotolo)"],
+  ["Polvere termoadesiva bianca DTF 80-200 micron – 1 kg", "DTF", 1, 22.50, "pz", "", "", "Listino 30 € −25%"],
+  ["Carta per sublimazione Texprint R 120 gr – A3, 110 fogli", "Carta", 1, 45.00, "confezione", "", "", "0,41 € a foglio"],
+  ["Termotrasferibile PS Film (giallo limone, nero, navy) – rotolo H 50 cm", "Termotrasferibili", 1, 7.92, "metro", 100, 50, "In fattura 15,83 € al m² (oro 16,30 €/m²). Se invece era al metro lineare, il prezzo va corretto"],
+  ["Avery 501 bianco matt – rotolo H 61,5 cm", "Adesivi", 1, 1.66, "metro", 100, 61.5, "2,70 €/m² (listino 3 € −10%). Ultimo acquisto dicembre 2023"],
+  ["Avery 502 nero matt – rotolo H 61,5 cm", "Adesivi", 1, 2.16, "metro", 100, 61.5, "3,51 €/m² (listino 3,90 € −10%)"],
+  ["Avery 547 oro matt – rotolo H 123 cm", "Adesivi", 1, 5.20, "metro", 100, 123, "4,23 €/m² (listino 4,70 € −10%)"],
+  ["Teflon nero per presse 50x43 cm", "Accessori e attrezzi", 1, 18.90, "pz", "", "", ""],
+  ["Lame per cutter 30° (P5)", "Accessori e attrezzi", 1, 3.00, "pz", "", "", ""],
+  ["Spedizione / contributo trasporto", "Accessori e attrezzi", 1, 15.00, "a lavoro", "", "", "A volte 10 €"]
+];
+const PREZZARIO_LISTINO_BRIZZI = [
+  ["Carta Modigliani bianco – 250 fogli", "Carta", 1, 63.50, "confezione", "", "", "0,25 € a foglio. Formato e grammatura non indicati in fattura"],
+  ["Carta Modigliani candido – 250 fogli", "Carta", 1, 63.47, "confezione", "", "", "0,25 € a foglio"],
+  ["Carta Dalì neve – 250 fogli", "Carta", 1, 69.59, "confezione", "", "", "0,28 € a foglio"],
+  ["Carta Gardamatt Digital 125", "Carta", 1, 11.65, "confezione", "", "", "In calo: era 15,80 € nel 2023"],
+  ["Carta Gardamatt Digital 250", "Carta", 1, 12.58, "confezione", "", "", "Nello stesso mese anche 19,61 €: probabilmente due formati diversi, controlla"],
+  ["Carta DCP White FSC 125", "Carta", 1, 21.50, "confezione", "", "", "A dicembre 2025 29,70 €"],
+  ["Carta Target A4 240 gr", "Carta", 1, 2.93, "confezione", "", "", ""],
+  ["Carta Navigator A4 120 gr", "Carta", 1, 4.38, "confezione", "", "", ""],
+  ["Carta Gardagloss Digital 250", "Carta", 1, 26.65, "confezione", "", "", "Ultimo acquisto 2022"],
+  ["Carta adesiva Jetlaser M HS mu.nat – 250 fogli", "Carta", 1, 73.55, "confezione", "", "", "Ultimo acquisto 2023"],
+  ["Carta per sublimazione Forever Subli Deluxe – A3, 100 fogli", "Carta", 1, 31.93, "confezione", "", "", "Ultimo acquisto giugno 2025"],
+  ["Toner ES9431/9541 magenta", "Toner", 1, 197.39, "pz", "", "", "Febbraio 2025"],
+  ["Toner ES9431/9541 giallo", "Toner", 1, 193.01, "pz", "", "", "Febbraio 2025"],
+  ["Toner ES9431/9541 nero", "Toner", 1, 233.40, "pz", "", "", "Maggio 2024 (nel 2023 186,13 €)"],
+  ["Toner ES9431/9541 ciano", "Toner", 1, 189.00, "pz", "", "", "Maggio 2024"],
+  ["Toner ES9541 bianco", "Toner", 1, 248.78, "pz", "", "", "Aprile 2023"],
+  ["Spese di trasporto per ordine", "Accessori e attrezzi", 1, 12.00, "a lavoro", "", "", ""]
+];
+const PREZZARIO_LISTINO_PROFACADEMY = [
+  ["Filo Isacord – scatola 10 spole da 1000 m (tutti i colori)", "Filati da ricamo", 1, 12.80, "confezione", "", "", "1,28 € a spola"],
+  ["Spoline usa e getta pre-bobinate bianche – scatola 144 pz", "Filati da ricamo", 1, 21.50, "confezione", "", "", "0,15 € a spolina"],
+  ["Texilina a strappo – rotolo 120 cm x 100 m", "Stabilizzatori ricamo", 1, 70.00, "rotolo", 10000, 120, "0,70 € al metro lineare"],
+  ["Idrosolubile 35 micron – rotolo H 100 cm", "Stabilizzatori ricamo", 1, 0.98, "metro", 100, 100, ""],
+  ["Pellicola termo bi-adesiva per patch – rotolo H 47 cm", "Stabilizzatori ricamo", 1, 3.80, "metro", 100, 47, ""],
+  ["Raso turco poliestere 210 plastificato navy (per patch)", "Stabilizzatori ricamo", 1, 6.80, "metro", "", "", "Altezza non indicata in fattura"],
+  ["Velcro nero da cucire H 10 cm (asola o uncino)", "Accessori e attrezzi", 1, 1.40, "metro", "", "", ""],
+  ["Telaio magnetico Hoop Master 13x13 (con staffe per Brother)", "Accessori e attrezzi", 1, 168.00, "pz", "", "", ""],
+  ["Bomboletta aria compressa", "Accessori e attrezzi", 1, 6.50, "pz", "", "", ""],
+  ["File di punciatura logo (circa 12 colori)", "Accessori e attrezzi", 1, 15.00, "a lavoro", "", "", "Servizio di digitalizzazione"],
+  ["Spese di spedizione", "Accessori e attrezzi", 1, 12.00, "a lavoro", "", "", "A volte 22 €"]
+];
+const PREZZARIO_LISTINO_TECHNOPROGRESS = [
+  ["Inchiostro Polyprint Filmink DTF – 1 litro (bianco, ciano, magenta, giallo, nero)", "Inchiostri", 1, 109.00, "litro", "", "", ""],
+  ["Cleaning base DTF 200 ml (blu)", "Inchiostri", 1, 35.00, "pz", "", "", ""],
+  ["Cleaning swab UV – 5 pz", "Inchiostri", 1, 13.00, "confezione", "", "", ""],
+  ["Film DTF Instant Peel 75 micron – rotolo 30 cm x 100 m", "DTF", 4, 180.23, "rotolo", 10000, 30, "4 rotoli 180,23 € (listino 538 € −66,5%): 45,06 € a rotolo, 0,45 € al metro lineare"],
+  ["Colla (polvere) DTF standard – 1 kg", "DTF", 1, 24.50, "pz", "", "", "Listino 49 € −50%"],
+  ["Trasporto e imballo", "Accessori e attrezzi", 1, 18.00, "a lavoro", "", "", ""]
+];
 /* Listini pronti da caricare con un pulsante (una volta sola ciascuno) */
 const PREZZARIO_LISTINI = [
   {key:"presstime-2026", fornitore:"Presstime", tipo:"Prodotto finito", descr:"ricavate dai conti di gennaio–settembre, già unite e senza i nomi dei lavori",
    righe:()=>PREZZARIO_LISTINO_PRESSTIME.map(([voce,categoria,quantita,prezzo,larghezza,altezza,note])=>({voce,categoria,quantita,prezzo,unita:"pz",larghezza,altezza,note}))},
   {key:"eurmoma-2026", fornitore:"Eurmoma", tipo:"Consumabile", descr:"ricavate dalle fatture 2026: prezzo netto a noi già scontato, rotoli al metro lineare con l'altezza e il prezzo al m²",
-   righe:()=>PREZZARIO_LISTINO_EURMOMA.map(([voce,categoria,quantita,prezzo,unita,larghezza,altezza,note])=>({voce,categoria,quantita,prezzo,unita,larghezza,altezza,note}))}
+   righe:()=>PREZZARIO_LISTINO_EURMOMA.map(prezzarioRigaListino)},
+  {key:"dueci-2026", fornitore:"Dueci Grafica", tipo:"Consumabile", descr:"dalle fatture: inchiostri Epson F2200, film e polvere DTF, adesivi Avery, prezzo netto a noi",
+   righe:()=>PREZZARIO_LISTINO_DUECI.map(prezzarioRigaListino)},
+  {key:"brizzi-2026", fornitore:"Brizzi", tipo:"Consumabile", descr:"dalle fatture: carte e toner, prezzo netto a noi",
+   righe:()=>PREZZARIO_LISTINO_BRIZZI.map(prezzarioRigaListino)},
+  {key:"profacademy-2026", fornitore:"Professional Academy", tipo:"Consumabile", descr:"dalle fatture: filati, stabilizzatori e accessori per il ricamo",
+   righe:()=>PREZZARIO_LISTINO_PROFACADEMY.map(prezzarioRigaListino)},
+  {key:"technoprogress-2026", fornitore:"Technoprogress", tipo:"Consumabile", descr:"dalle fatture: inchiostri, film e colla DTF, prezzo netto a noi",
+   righe:()=>PREZZARIO_LISTINO_TECHNOPROGRESS.map(prezzarioRigaListino)}
 ];
+function prezzarioRigaListino([voce,categoria,quantita,prezzo,unita,larghezza,altezza,note]){ return {voce,categoria,quantita,prezzo,unita,larghezza,altezza,note}; }
 function prezzarioListiniMancanti(){ return PREZZARIO_LISTINI.filter(l=>!prezzarioState.some(x=>x.importato===l.key)); }
 function prezzarioListinoMancante(){ return prezzarioListiniMancanti().length>0; }
 async function caricaListinoPrezzario(key){
@@ -17542,6 +17614,10 @@ async function caricaListinoPrezzario(key){
   prezzarioFilter = l.tipo==="Consumabile" ? "consumabili" : "fornitori"; prezzarioFornitore = l.fornitore;
   renderPrezzario();
   showToast(`Caricate ${voci.length} voci del listino ${l.fornitore}`);
+}
+async function caricaTuttiListiniPrezzario(){
+  for(const l of prezzarioListiniMancanti()) await caricaListinoPrezzario(l.key);
+  prezzarioFilter="tutti"; prezzarioFornitore=""; renderPrezzario();
 }
 function caricaListinoPresstime(){ return caricaListinoPrezzario("presstime-2026"); }
 /* ---- Pagina "Lato cliente": i nostri prezzi di vendita ---- */
