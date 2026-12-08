@@ -17580,6 +17580,88 @@ const PREZZARIO_LISTINO_TECHNOPROGRESS = [
   ["Colla (polvere) DTF standard – 1 kg", "DTF", 1, 24.50, "pz", "", "", "Listino 49 € −50%"],
   ["Trasporto e imballo", "Accessori e attrezzi", 1, 18.00, "a lavoro", "", "", ""]
 ];
+/* Listino al pubblico (Lato cliente), trascritto dalle foto del listino cartaceo con le correzioni scritte a mano.
+   Ogni riga: [voce, sezione, prezzo ("" = da definire / su preventivo), unità, quantità, IVA inclusa?, note] */
+const PREZZARIO_LISTINO_PUBBLICO = (()=>{
+  const R = [];
+  const add = (voce, sez, prezzo, unita, qta, iva, note) => R.push([voce, sez, prezzo, unita||"pz", qta||"", !!iva, note||""]);
+  /* FAMILY – APPAREL (prezzi al pubblico) */
+  const F = "Family – Abbigliamento";
+  add("T-shirt chiara + 1 stampa digitale", F, 16, "pz", "", true, "Prima era 18 €");
+  add("T-shirt scura + 1 stampa digitale", F, 20, "pz", "", true, "Prima era 22 €");
+  add("T-shirt + 1 stampa intaglio", F, 15, "pz", "", true, "Prima era 17 €");
+  add("Felpa scura + 1 stampa digitale", F, 28, "pz", "", true, "Prima era 24 €");
+  add("Polo + 1 stampa digitale", F, 20, "pz", "", true, "");
+  add("Cappello basic + ricamo", F, 20, "pz", "", true, "");
+  add("Cappello + stampa", F, 15, "pz", "", true, "");
+  [["Digitale chiara",[15,13,10,9,8]],["Digitale scura",[18,15,13,12,10]],["Intaglio e serigrafia",[13,12,10,9,9]]].forEach(([t,p])=>{
+    ["1–3 pz","4–7 pz","8–20 pz","21–30 pz","31–50 pz"].forEach((q,i)=>add(`T-shirt ${t.toLowerCase()} – da ${q}`, "Family – T-shirt a quantità", p[i], "pz", q, true, "Prezzo massimo a pezzo («fino a»)"));
+  });
+  add("Stampa aggiuntiva chiara", "Family – T-shirt a quantità", 2, "pz", "", true, "");
+  add("Stampa aggiuntiva scura", "Family – T-shirt a quantità", 3, "pz", "", true, "");
+  [["Felpa girocollo o cappuccio",[8,10,11]],["Felpa con zip e cappuccio",[10,11,13]],["Polo",[4,6,6]]].forEach(([c,p])=>{
+    ["digitale chiara","digitale scura","intaglio e serigrafia"].forEach((t,i)=>add(`${c} – supplemento ${t}`, "Family – Supplementi capo", p[i], "pz", "", true, "Da aggiungere al prezzo della t-shirt. Per l'intaglio guardare spreco di materiale e tempo"));
+  });
+  add("Shopper bianca + stampa", "Family – Gadget", 14, "pz", "", true, "");
+  add("Shopper colorata + stampa", "Family – Gadget", 17, "pz", "", true, "");
+  add("Tazza + stampa sublimatica", "Family – Gadget", 14, "pz", "", true, "");
+  add("Borraccia bianca + stampa sublimatica", "Family – Gadget", 23, "pz", "", true, "");
+  add("Cuscino classico", "Family – Gadget", 18, "pz", "", true, "");
+  add("Cuscino full foto", "Family – Gadget", 29.90, "pz", "", true, "");
+  add("Cuscino Dream", "Family – Gadget", 39.90, "pz", "", true, "");
+  add("Tazza mug bianca", "Family – Gadget", 12, "pz", "", true, "");
+  add("Mousepad", "Family – Gadget", 13, "pz", "", true, "");
+  add("Tazza colazione americana", "Family – Gadget", 19.90, "pz", "", true, "+ 2,90 € spedizione");
+  /* STAMPA FOTO */
+  [["7x10 / 10x15",[0.19,0.15,0.12]],["12x18",[0.24,0.21,0.19]],["13x19",[0.29,0.24,0.21]]].forEach(([f,p])=>{
+    ["1–99 foto","100–199 foto","200 foto in poi"].forEach((q,i)=>add(`Stampa foto digitale ${f} cm – ${q}`, "Stampa foto", p[i], "pz", q, true, "+ 2,90 € spedizione"));
+  });
+  [["15x20 / 22",2.5],["20x30 / 25 / 27 / 20",4],["24x30 / 36",5],["30x30 / 30x40 / 30x45",6],["40x50",7],["40x60",9],["50x60",10],["50x70 / 50x75",12],["60x80",19],["70x100",25]]
+    .forEach(([f,p])=>add(`Stampa foto grande formato ${f} cm`, "Stampa foto grande formato", p, "pz", "", true, ""));
+  [["20x20 costa 2 cm",29.90],["20x20 costa 4 cm",34.90],["20x30 costa 2 cm",29.90],["20x30 costa 4 cm",34.90],["30x30 costa 2 cm",39.90],["30x30 costa 4 cm",49],["30x40 costa 2 cm",39.90],["30x40 costa 4 cm",49],["40x40 costa 4 cm",54.90],["40x60 costa 4 cm",59.90],["50x50 costa 4 cm",59.90],["50x70 costa 4 cm",69.90],["60x90 costa 4 cm",74.90],["50x100 costa 4 cm",99],["90x90 costa 4 cm",109.90],["90x120 costa 4 cm",129],["120x120 costa 4 cm",159]]
+    .forEach(([f,p])=>add(`Tela canvas ${f}`, "Tela canvas", p, "pz", "", true, "+ 2,90 € spedizione"));
+  /* PVC, BANNER, SUPPORTI RIGIDI (il costo include la grafica) */
+  const P = "PVC, banner e supporti rigidi", G = "Il costo include la grafica";
+  [["Striscione 520 gr",29,25,[]],["Forex 3 mm",45,40,[15,18,30,45]],["Forex 5 mm",55,45,[15,"",35,50]],["Piuma 1 cm",85,75,[18,"",45,60]],["Plexiglass 3 mm",90,75,[23,"","",""]],["Plexiglass 5 mm",120,100,[25,"","",""]]]
+    .forEach(([n,mq,mq3,f])=>{
+      add(`${n} – al m²`, P, mq, "mq", "", false, G);
+      add(`${n} – al m² da 3 m² in su`, P, mq3, "mq", "da 3 m²", false, G);
+      ["A4","A3","50x70","70x100"].forEach((fmt,i)=>{ if(i<f.length) add(`${n} – formato ${fmt}`, P, f[i], "pz", "", false, f[i]===""?"Prezzo da definire (nel listino c'è «?»). "+G:G); });
+    });
+  add("Roll-up formato standard 85x200", P, 85, "pz", "", false, G);
+  /* BANDIERE (base croce + ciambella, prezzi 2020) */
+  [["goccia",[[46,110],[80,146],[110,182],[130,""]]],["vela",[[46,110],[80,146],[110,182],[130,""]]],["standard",[[46,130],[70,162],[90,190],[120,""]]]].forEach(([t,taglie])=>{
+    ["S","M","L","XL"].forEach((tg,i)=>{
+      add(`Bandiera ${t} ${tg} – solo telo`, "Bandiere", taglie[i][0], "pz", "", false, "Prezzi 2020");
+      add(`Bandiera ${t} ${tg} – telo + asta e base`, "Bandiere", taglie[i][1], "pz", "", false, taglie[i][1]===""?"Prezzo non leggibile nella foto: da completare. Base croce + ciambella, prezzi 2020":"Base croce + ciambella. Per altre basi vedi catalogo (prezzi 2020)");
+    });
+  });
+  add("Grafica digitale invito/locandina (1 pezzo senza stampa)", "Grafica", 20, "a lavoro", "", false, "");
+  /* POSTER E CARTA A FOGLIO (intestazione delle colonne non visibile nella foto: formati da verificare) */
+  const C = "Poster e carta a foglio", V = "Formato da verificare: l'intestazione delle colonne non si vede nella foto";
+  [["Carta 300 gr – formato piccolo (A4?)",[["10 pz",1.20],["50 pz",0.70]]],["Carta 300 gr – formato grande (A3?)",[["10 pz",1.70],["50 pz",0.90]]],
+   ["Carta patinata 200 gr – formato piccolo (A4?)",[["1 pz",1.30],["10 pz",1.00],["50 pz",0.50]]],["Carta patinata 200 gr – formato grande (A3?)",[["1 pz",2.00],["10 pz",1.50],["50 pz",0.70]]]]
+    .forEach(([n,qs])=>qs.forEach(([q,p])=>add(`${n} – ${q}`, C, p, "pz", q, false, V)));
+  [["Poster blue back",[8,10,12,10]],["Poster white",[15,18,23,15]],["Poster fotografica",[18,23,28,18]]].forEach(([n,p])=>{
+    ["formato 3 (50x70?)","formato 4 (70x100?)","formato 5 (100x140?)"].forEach((f,i)=>add(`${n} – ${f}`, C, p[i], "pz", "", false, V));
+    add(`${n} – al m² da 2 m² di stampa`, C, p[3], "mq", "da 2 m²", false, "Questa voce va applicata a partire dai due metri quadri di stampa");
+  });
+  add("Poster fotografica – formato grande (A3?)", C, 14, "pz", "", false, V);
+  /* INCISIONI E TAGLIO LASER */
+  const L = "Incisione e taglio laser (legno e plexiglass)", S = "Se la lavorazione grafica richiede tempo, applicare il supplemento";
+  [["piccolo formato (fino a 15 cm)",[10,10,12]],["grande formato (fino a 40 cm)",[15,15,25]]].forEach(([f,p])=>{
+    ["Incisione","Taglio","Incisione + taglio"].forEach((t,i)=>add(`${t} laser – ${f}`, L, p[i], "pz", "", false, S));
+  });
+  /* LABORATORIO – CARTA (IVA esclusa) */
+  const Q = ["100 pz","250 pz","500 pz","1.000 pz","5.000 pz","10.000 pz"];
+  [["Biglietti da visita",[25,35,40,49,97,160],"Laboratorio – Biglietti da visita"],["Volantini A5",[65,75,80,90,130,145],"Laboratorio – Volantini e depliant"],
+   ["Depliant 170 gr A4 6 facciate",[120,135,160,175,"",""],"Laboratorio – Volantini e depliant"],["Depliant 250 gr",[130,145,170,190,"",""],"Laboratorio – Volantini e depliant"]]
+    .forEach(([n,p,sez])=>p.forEach((v,i)=>{
+      const q = (n==="Biglietti da visita" && i===1) ? "200 pz" : Q[i];
+      add(`${n} – ${q}`, sez, v, "a lavoro", q, false, v===""?"Su preventivo":(n==="Volantini A5"&&i===4?"Corretto a mano: prima 120 €":""));
+    }));
+  return R;
+})();
 /* Listini pronti da caricare con un pulsante (una volta sola ciascuno) */
 const PREZZARIO_LISTINI = [
   {key:"presstime-2026", fornitore:"Presstime", tipo:"Prodotto finito", descr:"ricavate dai conti di gennaio–settembre, già unite e senza i nomi dei lavori",
@@ -17593,17 +17675,19 @@ const PREZZARIO_LISTINI = [
   {key:"profacademy-2026", fornitore:"Professional Academy", tipo:"Consumabile", descr:"dalle fatture: filati, stabilizzatori e accessori per il ricamo",
    righe:()=>PREZZARIO_LISTINO_PROFACADEMY.map(prezzarioRigaListino)},
   {key:"technoprogress-2026", fornitore:"Technoprogress", tipo:"Consumabile", descr:"dalle fatture: inchiostri, film e colla DTF, prezzo netto a noi",
-   righe:()=>PREZZARIO_LISTINO_TECHNOPROGRESS.map(prezzarioRigaListino)}
+   righe:()=>PREZZARIO_LISTINO_TECHNOPROGRESS.map(prezzarioRigaListino)},
+  {key:"pubblico-2026", lato:"cliente", fornitore:"Listino al pubblico", tipo:"Prodotto", descr:"dal listino cartaceo (Family, stampa foto, canvas, gadget, PVC e supporti rigidi, bandiere, poster, laser, laboratorio carta), con le correzioni scritte a mano",
+   righe:()=>PREZZARIO_LISTINO_PUBBLICO.map(([voce,categoria,prezzo,unita,quantitaMin,ivaInclusa,note])=>({voce,categoria,prezzo,unita,quantitaMin,ivaInclusa,note}))}
 ];
 function prezzarioRigaListino([voce,categoria,quantita,prezzo,unita,larghezza,altezza,note]){ return {voce,categoria,quantita,prezzo,unita,larghezza,altezza,note}; }
-function prezzarioListiniMancanti(){ return PREZZARIO_LISTINI.filter(l=>!prezzarioState.some(x=>x.importato===l.key)); }
+function prezzarioListiniMancanti(lato){ return PREZZARIO_LISTINI.filter(l=>(l.lato||"fornitore")===(lato||"fornitore") && !prezzarioState.some(x=>x.importato===l.key)); }
 function prezzarioListinoMancante(){ return prezzarioListiniMancanti().length>0; }
 async function caricaListinoPrezzario(key){
   const l = PREZZARIO_LISTINI.find(x=>x.key===key); if(!l) return;
   if(prezzarioState.some(x=>x.importato===key)){ showToast(`Il listino ${l.fornitore} è già caricato`); return; }
   const now = new Date().toISOString();
   const voci = l.righe().map(r=>Object.assign({
-    id: uid()+Math.random().toString(36).slice(2,5), lato:"fornitore", tipo:l.tipo, fornitore:l.fornitore, ivaInclusa:false,
+    id: uid()+Math.random().toString(36).slice(2,5), lato:(l.lato||"fornitore"), tipo:l.tipo, fornitore:(l.lato==="cliente"?"":l.fornitore), ivaInclusa:false,
     codice:"", confezione:"", link:"", storico:[], creatoIl:now, aggiornatoIl:now, aggiornatoPrezzoIl:now, importato:key
   }, r));
   prezzarioState.push(...voci);
@@ -17611,7 +17695,7 @@ async function caricaListinoPrezzario(key){
     const {error} = await sb.from(PREZZARIO_TABLE).upsert(voci.map(prezzarioToRow));
     if(error){ prezzarioState = prezzarioState.filter(x=>!voci.includes(x)); console.error(error); showToast("Errore nel caricamento del listino: riprova"); renderPrezzario(); return; }
   } else prezzarioLocalWrite(prezzarioState);
-  prezzarioFilter = l.tipo==="Consumabile" ? "consumabili" : "fornitori"; prezzarioFornitore = l.fornitore;
+  if(l.lato==="cliente"){ prezzarioFornitore=""; } else { prezzarioFilter = l.tipo==="Consumabile" ? "consumabili" : "fornitori"; prezzarioFornitore = l.fornitore; }
   renderPrezzario();
   showToast(`Caricate ${voci.length} voci del listino ${l.fornitore}`);
 }
@@ -17630,11 +17714,19 @@ function prezzarioClienteHTML(){
     if(prezzarioFornitore && String(x.categoria||"").toLowerCase()!==prezzarioFornitore.toLowerCase()) return false;
     if(q && !(`${x.voce||""} ${x.categoria||""} ${x.tipo||""} ${x.note||""}`.toLowerCase().includes(q))) return false;
     return true;
-  }).sort((a,b)=>String(a.categoria||"zzz").localeCompare(String(b.categoria||"zzz"),"it") || String(a.voce||"").localeCompare(String(b.voce||""),"it"));
+  });
+  /* ordine: sezioni nell'ordine del listino al pubblico, poi le altre; dentro la sezione, voci del listino nell'ordine originale */
+  const ordSez = [...new Set(PREZZARIO_LISTINO_PUBBLICO.map(r=>r[1]))];
+  const ordVoce = new Map(PREZZARIO_LISTINO_PUBBLICO.map((r,i)=>[r[0],i]));
+  const rs = x=>{ const i=ordSez.indexOf(String(x.categoria||"")); return i>=0?i:(x.categoria?500:999); };
+  const rv = x=>ordVoce.has(x.voce)?ordVoce.get(x.voce):100000;
+  list.sort((a,b)=>rs(a)-rs(b) || String(a.categoria||"").localeCompare(String(b.categoria||""),"it") || rv(a)-rv(b) || String(a.voce||"").localeCompare(String(b.voce||""),"it"));
   const margini = cliState.map(prezzarioMargine).filter(Boolean);
   const margineMedio = margini.length ? margini.reduce((s,m)=>s+m.perc,0)/margini.length : null;
   const nVecchi = cliState.filter(prezzarioVecchio).length;
+  const daCaricare = prezzarioListiniMancanti("cliente");
   return `
+    ${daCaricare.map(l=>`<div class="card" style="margin-bottom:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;background:#F3F8FF;"><span><b>${e(l.fornitore)} pronto</b> · ${l.righe().length} voci ${e(l.descr)}.</span><button class="btn btn-primary btn-sm" onclick="caricaListinoPrezzario('${l.key}')">⇩ Carica il listino al pubblico</button></div>`).join("")}
     <div class="grid grid-auto" style="margin-bottom:18px;">
       <div class="card stat"><p class="stat-label">Prezzi ai clienti</p><p class="stat-value">${cliState.length}</p><p class="stat-sub">${cats.length} ${cats.length===1?"categoria":"categorie"}</p></div>
       <div class="card stat"><p class="stat-label">Margine medio</p><p class="stat-value">${margineMedio===null?"—":margineMedio.toFixed(0)+"%"}</p><p class="stat-sub">${margini.length} ${margini.length===1?"voce collegata":"voci collegate"} a un costo</p></div>
@@ -17648,11 +17740,14 @@ function prezzarioClienteHTML(){
       <table>
         <thead><tr><th>Voce</th><th>Categoria</th><th>Prezzo al cliente</th><th>Costo a noi</th><th>Margine</th><th>Aggiornato</th><th></th></tr></thead>
         <tbody>
-          ${list.length ? list.map(x=>{
+          ${list.length ? list.map((x,i)=>{
+            const sezC = String(x.categoria||"Altro"), sezP = i ? String(list[i-1].categoria||"Altro") : "";
+            const nS = list.filter(y=>String(y.categoria||"Altro")===sezC).length;
+            const testataC = sezC!==sezP ? `<tr><td colspan="7" style="background:var(--paper,#f3f3f3);font-weight:800;font-size:14px;padding-top:12px;">${e(sezC)} <span style="font-weight:500;color:var(--muted);font-size:12px;">· ${nS} ${nS===1?"voce":"voci"}</span></td></tr>` : "";
             const m = prezzarioMargine(x);
             const c = prezzarioCosto(x);
             const vecchio = prezzarioVecchio(x);
-            return `<tr>
+            return `${testataC}<tr>
               <td><a href="#" onclick="event.preventDefault();openPrezzarioForm('${x.id}')" style="font-weight:700;">${e(x.voce||"—")}</a><div class="lr-sub">${e(x.tipo||"")}${x.quantitaMin?` · da ${e(x.quantitaMin)}`:""}</div>${x.note?`<div class="lr-sub">${e(x.note)}</div>`:""}</td>
               <td>${e(x.categoria||"—")}</td>
               <td style="white-space:nowrap;"><b>${x.prezzo!=="" && x.prezzo!==undefined ? fmtMoney(x.prezzo) : "—"}</b> <span style="color:var(--muted);">/ ${e(x.unita||"pz")}</span><div style="font-size:12px;color:var(--muted);">${x.ivaInclusa?"IVA inclusa":"+ IVA"}</div></td>
