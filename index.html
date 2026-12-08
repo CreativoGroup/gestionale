@@ -17156,6 +17156,39 @@ function prezzarioCalcoli(x){
   const mq = (l>0 && h>0 && cad>0) ? cad / (l*h/10000) : null;
   return {q, cad, mq};
 }
+/* Prezzo unitario: a foglio, a spola, cadauno, al metro lineare… (pezzi per confezione dal campo apposito o dal nome, es. "250 fogli") */
+const PREZZARIO_PAROLE_UNITA = [[/^(fogli|ff|fg)$/i,"a foglio"],[/^spol(e|ine)$/i,"a spola"],[/^lame$/i,"a lama"],[/^coppie$/i,"a coppia"],[/^foto$/i,"a foto"],[/^(pz|pezzi)$/i,"cad."]];
+function prezzarioPezziConf(x){
+  const n = Number(x.perConf)||0;
+  const testo = `${x.voce||""} ${x.confezione||""}`;
+  const m = testo.match(/(\d[\d.]*)\s*(fogli|ff|fg|spole|spoline|lame|coppie|foto|pz|pezzi)\b/i);
+  let parola = "cad.";
+  if(m){ const w = PREZZARIO_PAROLE_UNITA.find(([re])=>re.test(m[2])); if(w) parola = w[1]; }
+  if(n>1) return {n, parola: x.perConfParola || parola};
+  if(m && x.unita!=="pz"){ const v = Number(m[1].replace(/\./g,"")); if(v>1) return {n:v, parola}; }
+  return null;
+}
+function prezzarioUnitario(x){
+  if(x.prezzo==="" || x.prezzo===undefined || x.prezzo===null) return null;
+  const tot = Number(x.prezzo)||0; const q = Math.max(1, Number(x.quantita)||1);
+  const conf = prezzarioPezziConf(x);
+  if(conf) return {v: tot/q/conf.n, label: conf.parola};
+  const l = Number(x.larghezza)||0;
+  if(x.unita==="rotolo" && l>=1000) return {v: tot/q/(l/100), label:"al metro lineare"};
+  const rm = String(x.voce||"").match(/rotolo\s*(?:\d+(?:[.,]\d+)?\s*(?:cm|mm)?\s*x\s*)?(\d+)\s*m\b/i);
+  if(x.unita==="rotolo" && rm && Number(rm[1])>1) return {v: tot/q/Number(rm[1]), label:"al metro lineare"};
+  if(x.unita==="metro") return {v: tot/q, label:"al metro lineare"};
+  if(x.unita==="mq") return {v: tot/q, label:"al m²"};
+  if(q>1) return {v: tot/q, label:"cad."};
+  const qm = String(x.quantitaMin||"").match(/^(?:da\s*)?(\d[\d.]*)\s*(pz|foto)?$/i);
+  if(qm && x.unita==="a lavoro"){ const v=Number(qm[1].replace(/\./g,"")); if(v>1) return {v: tot/v, label:"cad."}; }
+  return {v: tot/q, label: x.unita && !["pz","a lavoro"].includes(x.unita) ? `a ${x.unita}` : "cad."};
+}
+function prezzarioUnitarioHTML(x){
+  const u = prezzarioUnitario(x); const vecchio = prezzarioVecchio(x);
+  const avviso = vecchio ? `<div style="font-size:12px;color:var(--warn);font-weight:600;" title="Ultimo aggiornamento ${fmtDate(prezzarioDataIso(x))}">da ricontrollare</div>` : "";
+  return (u ? `<b>${fmtEuroFine(u.v)}</b> <span style="color:var(--muted);">${escapeHtml(u.label)}</span>` : "—") + avviso;
+}
 function fmtEuroFine(n){ return (Number(n)||0).toLocaleString("it-IT",{style:"currency",currency:"EUR",minimumFractionDigits:2,maximumFractionDigits:(Math.abs(n)<1?3:2)}); }
 function prezzarioFormatoLabel(x){
   const l=Number(x.larghezza)||0, h=Number(x.altezza)||0; if(!(l>0&&h>0)) return "";
@@ -17358,7 +17391,7 @@ function renderPrezzario(){
     </div>` : ""}
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Voce</th><th>Sezione</th><th>Fornitore</th><th>Prezzo</th><th>Aggiornato</th><th></th></tr></thead>
+        <thead><tr><th>Voce</th><th>Sezione</th><th>Fornitore</th><th>Prezzo</th><th>Prezzo unitario</th><th></th></tr></thead>
         <tbody>
           ${list.length ? list.map((x,i)=>{
             const gr = prezzarioTipoForn(x), grPrima = i ? prezzarioTipoForn(list[i-1]) : "";
@@ -17380,8 +17413,8 @@ function renderPrezzario(){
               <td>${e(sz)}</td>
               <td>${e(x.fornitore||"—")}${x.link?` <a href="${e(/^https?:\/\//i.test(x.link)?x.link:"https://"+x.link)}" target="_blank" rel="noopener" title="Apri la pagina del prodotto">↗</a>`:""}</td>
               <td style="white-space:nowrap;">${(()=>{ const c=prezzarioCalcoli(x); const has=x.prezzo!=="" && x.prezzo!==undefined;
-                return `<b>${has ? fmtMoney(x.prezzo) : "—"}</b> <span style="color:var(--muted);">${c.q>1?`per ${c.q} ${e(x.unita||"pz")}`:`/ ${e(x.unita||"pz")}`}</span>${has && c.q>1?`<div style="font-weight:700;">${fmtEuroFine(c.cad)} cad.</div>`:""}${c.mq?`<div style="font-weight:700;color:var(--accent);">${fmtMoney(c.mq)} al m²</div>`:""}`; })()}<div style="font-size:12px;color:var(--muted);">${x.ivaInclusa?"IVA inclusa":"+ IVA"}</div>${diff}</td>
-              <td style="${vecchio?"color:var(--warn);font-weight:600;":""}">${fmtDate(prezzarioDataIso(x))}${vecchio?`<div style="font-size:12px;">da ricontrollare</div>`:""}</td>
+                return `<b>${has ? fmtMoney(x.prezzo) : "—"}</b> <span style="color:var(--muted);">${c.q>1?`per ${c.q} ${e(x.unita||"pz")}`:`/ ${e(x.unita||"pz")}`}</span>${c.mq?`<div style="font-weight:700;color:var(--accent);">${fmtMoney(c.mq)} al m²</div>`:""}`; })()}<div style="font-size:12px;color:var(--muted);">${x.ivaInclusa?"IVA inclusa":"+ IVA"}</div>${diff}</td>
+              <td style="white-space:nowrap;">${prezzarioUnitarioHTML(x)}</td>
               <td style="white-space:nowrap;text-align:right;"><button class="btn btn-ghost btn-sm" title="Modifica" onclick="openPrezzarioForm('${x.id}')">✎</button></td>
             </tr>`;
           }).join("") : `<tr><td colspan="6" class="empty">${fornState.length?"Nessuna voce con questo filtro.":`Nessun prezzo a noi inserito.<div style="margin-top:12px;"><button class="btn btn-primary" onclick="openPrezzarioForm()">+ Aggiungi il primo prezzo</button></div>`}</td></tr>`}
@@ -17738,7 +17771,7 @@ function prezzarioClienteHTML(){
     </div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Voce</th><th>Categoria</th><th>Prezzo al cliente</th><th>Costo a noi</th><th>Margine</th><th>Aggiornato</th><th></th></tr></thead>
+        <thead><tr><th>Voce</th><th>Categoria</th><th>Prezzo al cliente</th><th>Costo a noi</th><th>Margine</th><th>Prezzo unitario</th><th></th></tr></thead>
         <tbody>
           ${list.length ? list.map((x,i)=>{
             const sezC = String(x.categoria||"Altro"), sezP = i ? String(list[i-1].categoria||"Altro") : "";
@@ -17753,7 +17786,7 @@ function prezzarioClienteHTML(){
               <td style="white-space:nowrap;"><b>${x.prezzo!=="" && x.prezzo!==undefined ? fmtMoney(x.prezzo) : "—"}</b> <span style="color:var(--muted);">/ ${e(x.unita||"pz")}</span><div style="font-size:12px;color:var(--muted);">${x.ivaInclusa?"IVA inclusa":"+ IVA"}</div></td>
               <td>${c ? `<a href="#" onclick="event.preventDefault();openPrezzarioForm('${c.id}')">${e(c.voce||"")}</a><div class="lr-sub">${fmtMoney(c.prezzo)} / ${e(c.unita||"pz")}${c.fornitore?` · ${e(c.fornitore)}`:""}</div>` : `<span style="color:var(--muted);">—</span>`}</td>
               <td>${m ? `<b style="color:${m.euro<0?"var(--danger)":"var(--ok)"};">${fmtMoney(m.euro)}</b><div class="lr-sub">${m.perc.toFixed(0)}% del prezzo</div>` : "—"}</td>
-              <td style="${vecchio?"color:var(--warn);font-weight:600;":""}">${fmtDate(prezzarioDataIso(x))}${vecchio?`<div style="font-size:12px;">da ricontrollare</div>`:""}</td>
+              <td style="white-space:nowrap;">${prezzarioUnitarioHTML(x)}</td>
               <td style="white-space:nowrap;text-align:right;"><button class="btn btn-ghost btn-sm" title="Modifica" onclick="openPrezzarioForm('${x.id}')">✎</button></td>
             </tr>`;
           }).join("") : `<tr><td colspan="7" class="empty">${cliState.length?"Nessuna voce con questo filtro.":`Nessun prezzo al cliente inserito.<div style="margin-top:12px;"><button class="btn btn-primary" onclick="openPrezzarioForm()">+ Aggiungi il primo prezzo</button></div>`}</td></tr>`}
@@ -17796,6 +17829,7 @@ function openPrezzarioForm(id, latoForzato){
       <div class="field"><label>Formato: altezza (cm)</label><input id="pz-alt" type="number" min="0" step="0.1" placeholder="per il prezzo al m²" value="${e(String((x&&x.altezza)||""))}" oninput="prezzarioCalcoliFormHTML()"></div>
       <div class="field" style="grid-column:1/-1;"><span class="helptext" id="pz-calcoli" style="margin:0;font-size:14px;"></span></div>
       <div class="field"><label>Confezione / quantità minima</label><input id="pz-confezione" placeholder="es. scatola da 50 pz" value="${e(x?x.confezione||"":"")}"></div>
+      <div class="field"><label>Pezzi per confezione (fogli, spole…)</label><input id="pz-perconf" type="number" min="0" step="1" placeholder="es. 250 → prezzo a foglio" value="${e(String((x&&x.perConf)||""))}"></div>
       <div class="field" style="grid-column:1/-1;"><label>Link al prodotto (facoltativo)</label><input id="pz-link" placeholder="https://…" value="${e(x?x.link||"":"")}"></div>
       <div class="field" style="grid-column:1/-1;"><label>Note</label><textarea id="pz-note" rows="2" placeholder="es. sconto sopra le 10 confezioni, tempi di consegna…">${e(x?x.note||"":"")}</textarea></div>
     </div>
@@ -17884,7 +17918,7 @@ async function salvaPrezzarioForm(id){
     aggiornatoIl: now
   });
   if(lato==="cliente") Object.assign(x, {quantitaMin: val("pz-qmin"), costoId: val("pz-costo")});
-  else Object.assign(x, {tipo: prezzarioFornitoreConsumabili(fornitore) ? "Consumabile" : (x.tipo==="Consumabile"?"Consumabile":"Prodotto finito"), fornitore, codice: val("pz-codice"), confezione: val("pz-confezione"), link: val("pz-link"),
+  else Object.assign(x, {tipo: prezzarioFornitoreConsumabili(fornitore) ? "Consumabile" : (x.tipo==="Consumabile"?"Consumabile":"Prodotto finito"), fornitore, codice: val("pz-codice"), confezione: val("pz-confezione"), perConf: Math.round(Number(val("pz-perconf"))||0)||"", link: val("pz-link"),
     quantita: Math.max(1, Math.round(Number(val("pz-quantita"))||1)), larghezza: Number(val("pz-larg"))||"", altezza: Number(val("pz-alt"))||""});
   if(!prev){ x.creatoIl = now; x.aggiornatoPrezzoIl = now; }
   else if(Number(prev.prezzo)!==prezzo || (prev.unita||"pz")!==unita || (Number(prev.quantita)||1)!==(Number(x.quantita)||1)){
@@ -17898,7 +17932,7 @@ function duplicaPrezzarioVoce(id){
   openPrezzarioForm(null, prezzarioLatoDi(x));
   const set=(k,v)=>{ const el=document.getElementById(k); if(el) el.value=v||""; };
   set("pz-voce", (x.voce||"")+" (copia)"); set("pz-tipo", x.tipo); set("pz-categoria", x.categoria); set("pz-fornitore", x.fornitore);
-  set("pz-prezzo", x.prezzo); set("pz-unita", x.unita||"pz"); set("pz-iva", x.ivaInclusa?"1":"0"); set("pz-confezione", x.confezione); set("pz-link", x.link); set("pz-note", x.note);
+  set("pz-prezzo", x.prezzo); set("pz-unita", x.unita||"pz"); set("pz-iva", x.ivaInclusa?"1":"0"); set("pz-confezione", x.confezione); set("pz-perconf", x.perConf); set("pz-link", x.link); set("pz-note", x.note);
   set("pz-quantita", x.quantita||1); set("pz-larg", x.larghezza); set("pz-alt", x.altezza); prezzarioCalcoliFormHTML();
   set("pz-qmin", x.quantitaMin); set("pz-costo", x.costoId); prezzarioAggiornaMargineForm();
 }
