@@ -17771,7 +17771,7 @@ function prezzarioClienteHTML(){
     </div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Voce</th><th>Categoria</th><th>Prezzo al cliente</th><th>Costo a noi</th><th>Margine</th><th>Prezzo unitario</th><th></th></tr></thead>
+        <thead><tr><th>Voce</th><th>Categoria</th><th>Prezzo al cliente</th><th>Costo a noi</th><th>Margine</th><th>Aggiornato</th><th></th></tr></thead>
         <tbody>
           ${list.length ? list.map((x,i)=>{
             const sezC = String(x.categoria||"Altro"), sezP = i ? String(list[i-1].categoria||"Altro") : "";
@@ -17786,7 +17786,7 @@ function prezzarioClienteHTML(){
               <td style="white-space:nowrap;"><b>${x.prezzo!=="" && x.prezzo!==undefined ? fmtMoney(x.prezzo) : "—"}</b> <span style="color:var(--muted);">/ ${e(x.unita||"pz")}</span><div style="font-size:12px;color:var(--muted);">${x.ivaInclusa?"IVA inclusa":"+ IVA"}</div></td>
               <td>${c ? `<a href="#" onclick="event.preventDefault();openPrezzarioForm('${c.id}')">${e(c.voce||"")}</a><div class="lr-sub">${fmtMoney(c.prezzo)} / ${e(c.unita||"pz")}${c.fornitore?` · ${e(c.fornitore)}`:""}</div>` : `<span style="color:var(--muted);">—</span>`}</td>
               <td>${m ? `<b style="color:${m.euro<0?"var(--danger)":"var(--ok)"};">${fmtMoney(m.euro)}</b><div class="lr-sub">${m.perc.toFixed(0)}% del prezzo</div>` : "—"}</td>
-              <td style="white-space:nowrap;">${prezzarioUnitarioHTML(x)}</td>
+              <td style="${vecchio?"color:var(--warn);font-weight:600;":""}">${fmtDate(prezzarioDataIso(x))}${vecchio?`<div style="font-size:12px;">da ricontrollare</div>`:""}</td>
               <td style="white-space:nowrap;text-align:right;"><button class="btn btn-ghost btn-sm" title="Modifica" onclick="openPrezzarioForm('${x.id}')">✎</button></td>
             </tr>`;
           }).join("") : `<tr><td colspan="7" class="empty">${cliState.length?"Nessuna voce con questo filtro.":`Nessun prezzo al cliente inserito.<div style="margin-top:12px;"><button class="btn btn-primary" onclick="openPrezzarioForm()">+ Aggiungi il primo prezzo</button></div>`}</td></tr>`}
