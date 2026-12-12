@@ -4460,6 +4460,20 @@ function mkOrder(id, clientId, descrizione, worker, stato, dataConsegna, righe, 
   recalcFasi(order);
   return order;
 }
+/* Nuovi ordini e duplicati: inizio lavoro = oggi, consegna = oggi + 3 giorni.
+   Se la consegna è già indicata (es. dal preventivo) la si tiene, a meno di force. */
+function applyNewOrderDates(order, force){
+  if(!order) return order;
+  if(force || !order.dataConsegna) order.dataConsegna = addDays(3);
+  const keep = (order.fasi||[]).filter(f=>!(f && f.key==="__inizio_lavoro__"));
+  order.fasi = [{key:"__inizio_lavoro__", date:today(), auto:true}, ...keep];
+  return order;
+}
+/* Il cliente ha già avuto almeno un ordine "da fatturare" o "fatturato"? */
+function clientHasInvoicedOrders(clientId, excludeOrderId){
+  if(!clientId) return false;
+  return (state.orders||[]).some(o=>o && o.clientId===clientId && o.id!==excludeOrderId && (o.daFatturare || o.fatturato));
+}
 /* ============ RICAMI FELPE PER REPARTI · PIANIFICAZIONE ============
    Ogni "lavoro ricamo" ha: numero di felpe, i ricami (posizione, punti, macchina) e le sessioni reali (avvio/fine).
    Tempo previsto: punti ÷ velocità (punti al minuto).
@@ -12016,6 +12030,8 @@ async function finalizeQuoteToOrder(quoteId, clientId){
   order.descrizioneHtml = q.descrizioneHtml || "";
   const qt = quoteTotals(q);
   order.ivaApplicata = quoteIvaOn(q);
+  applyNewOrderDates(order, false);
+  if(clientHasInvoicedOrders(clientId)) order.daFatturare = true;
   order.importante = qe.importante;
   order.costoSpedizione = qe.consegnaTipo === "Spedizione" ? qe.costoSpedizione : 0;
   order.sconto = Math.max(0, round2((qt.lordo + quoteSpedizione(q)) * (order.ivaApplicata ? 1.22 : 1) - qt.totale));
@@ -13383,6 +13399,8 @@ async function addOrderInner(){
   const id = uid();
   const order = mkOrder(id, clientId, pendingOrderDescription||"", "", "Da fare", "", undefined, undefined);
   pendingOrderDescription="";
+  applyNewOrderDates(order, true);
+  if(clientHasInvoicedOrders(clientId)){ order.ivaApplicata = true; order.daFatturare = true; }
 
   // Salva prima su Supabase e usa la riga restituita dal database.
   // In questo modo recuperiamo subito anche il numero ordine assegnato dal database.
@@ -14599,7 +14617,7 @@ function openJobCard(orderId){
               <span class="job-v2-date-icon">◫</span>
               <input type="date" value="${startSuggestedDate||''}" onchange="setWorkStartDate('${o.id}',this.value)">
             </div>
-            <div class="job-v2-info-sub" style="margin-top:7px;">${hasCustomStart?'Data scelta manualmente.':'Default automatico: 3 giorni lavorativi prima della consegna.'}</div>
+            <div class="job-v2-info-sub" style="margin-top:7px;">${hasCustomStart?(getWorkStartMeta(o)?.auto?'Impostata in automatico al giorno di creazione.':'Data scelta manualmente.'):'Default automatico: 3 giorni lavorativi prima della consegna.'}</div>
             ${hasCustomStart?`<button class="job-v2-date-reset" onclick="resetWorkStartDate('${o.id}')">Ripristina data automatica</button>`:""}
 
             <label style="margin-top:15px;">Consegna prevista</label>
@@ -14777,6 +14795,12 @@ function duplicateOrder(orderId){
   clone.righe.forEach(r=>{ r.stato = "Da fare"; });
   clone.fasi = [];
   recalcFasi(clone);
+  delete clone.numero;
+  clone.createdAt = new Date().toISOString();
+  clone.fatturato = false;
+  clone.consegnatoIl = "";
+  applyNewOrderDates(clone, true);
+  if(clientHasInvoicedOrders(clone.clientId, clone.id)){ clone.ivaApplicata = true; clone.daFatturare = true; }
   state.orders.push(clone);
   saveState('orders');
   showToast("Scheda duplicata");
