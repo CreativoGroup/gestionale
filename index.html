@@ -4615,7 +4615,7 @@ async function ricamiAutoSync(){
   const daChiudere = ricamiState.filter(l=>l.stato!=="Finito" && ricOrdineChiuso(l));
   if(daChiudere.length){
     ricamiAutoBusy = true;
-    try{ for(const l of daChiudere){ l.stato = "Finito"; await saveRicamo(l); } }
+    try{ for(const l of daChiudere){ l.stato = "Finito"; l.ordineCompletato = true; await saveRicamo(l); } }
     finally{ ricamiAutoBusy = false; }
   }
   const nuovi = state.orders
@@ -5246,6 +5246,20 @@ async function ricCompletaOrdine(l){
   if(i>=0) state.orders[i]=saved;
   return true;
 }
+/* All'apertura: i lavori di ricamo già terminati (anche prima di questa regola) portano
+   il loro ordine in LAVORI COMPLETATI. Si fa una volta sola per lavoro, così se poi l'ordine
+   viene rimesso indietro a mano dalla scheda non viene più spostato. */
+async function ricamiTerminatiAiCompletati(){
+  if(!ricamiLoaded) await loadRicami();
+  const daFare = ricamiState.filter(l=>l.stato==="Finito" && !l.ordineCompletato && l.orderId);
+  let n = 0;
+  for(const l of daFare){
+    if(await ricCompletaOrdine(l)) n++;
+    l.ordineCompletato = true;
+    await saveRicamo(l);
+  }
+  if(n) showToast(n===1 ? "1 lavoro terminato spostato in LAVORI COMPLETATI" : `${n} lavori terminati spostati in LAVORI COMPLETATI`);
+}
 /* LAVORO TERMINATO: il lavoro esce dalla coda dei ricami (resta tra i «Finiti») e l'ordine collegato
    passa a "Completato". Le macchine ancora avviate vengono fermate e i lavori dopo salgono di un posto. */
 async function ricLavoroTerminato(id){
@@ -5256,6 +5270,7 @@ async function ricLavoroTerminato(id){
   l.stato = "Finito";
   l.terminatoIl = ora;
   delete l.posizioneCoda;
+  l.ordineCompletato = true;
   await saveRicamo(l);
   /* rinumera la coda che resta, così i lavori dopo salgono di un posto */
   const cambiati = [];
@@ -5278,6 +5293,7 @@ async function ricRimettiInCoda(id){
   }
   l.stato = "Da fare";
   delete l.terminatoIl;
+  delete l.ordineCompletato;
   l.posizioneCoda = ricCoda().filter(x=>x.id!==id).length + 1;
   await saveRicamo(l);
   openRicamo(id);
@@ -20200,7 +20216,7 @@ async function onSignedIn(session){
     renderNav();
   }catch(e){ console.error("Vista iniziale", e); }
   // Un errore in uno di questi passaggi non deve impedire l'ingresso nel gestionale.
-  for(const step of [loadAllFromSupabase, expireStaleWaitingLeads, cleanupOldNoteComunicazioni, async function caricaDomini(){ if(currentUser && currentUser.role==="admin") await loadDomini(); }]){
+  for(const step of [loadAllFromSupabase, ricamiTerminatiAiCompletati, expireStaleWaitingLeads, cleanupOldNoteComunicazioni, async function caricaDomini(){ if(currentUser && currentUser.role==="admin") await loadDomini(); }]){
     try{ await step(); }catch(e){ console.error("Avvio:", step.name, e); }
   }
   try{ subscribeRealtime(); }catch(e){ console.error("Realtime", e); }
