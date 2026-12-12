@@ -5213,10 +5213,30 @@ function openRicamo(id){
   ricStartTick();
 }
 function closeRicamo(){ ricamiOpenId = null; closeModal(); }
-/* LAVORO TERMINATO: il lavoro esce dalla coda dei ricami (resta tra i «Finiti», l'ordine non viene toccato).
-   Le macchine ancora avviate vengono fermate e i lavori dopo salgono di un posto. */
+/* Quando il lavoro di ricamo è terminato, l'ordine collegato passa da solo a "Completato"
+   (così finisce subito in LAVORI COMPLETATI). Se lo stesso ordine ha altri lavori di ricamo
+   ancora aperti aspetta l'ultimo. Se l'ordine non ha operatore prende quello del ricamo. */
+async function ricCompletaOrdine(l){
+  const o = l && l.orderId ? findItem("orders", l.orderId) : null;
+  if(!o || ["Completato","Consegnato"].includes(o.stato)) return false;
+  if(ricamiState.some(x=>x.id!==l.id && x.orderId===o.id && x.stato!=="Finito")) return false;
+  const prima = JSON.parse(JSON.stringify(o));
+  o.stato = "Completato";
+  o.consegnatoIl = "";
+  if(!orderWorkersList(o).length && WORKERS.includes(l.operatore)) o.worker = l.operatore;
+  const bm = getBozzaMeta(o);
+  if(bm && bm.stato==="IN ATTESA DI RISPOSTA") o.fasi=[{key:"__bozza__", scelta:bm.scelta, stato:"CONFERMATA"}, ...(o.fasi||[]).filter(f=>!(f && f.key==="__bozza__"))];
+  const saved = await upsertOneReturning("orders", o);
+  const i = state.orders.findIndex(x=>x.id===o.id);
+  if(!saved){ if(i>=0) state.orders[i]=prima; showToast("Ordine non spostato nei completati: riprova"); return false; }
+  if(i>=0) state.orders[i]=saved;
+  return true;
+}
+/* LAVORO TERMINATO: il lavoro esce dalla coda dei ricami (resta tra i «Finiti») e l'ordine collegato
+   passa a "Completato". Le macchine ancora avviate vengono fermate e i lavori dopo salgono di un posto. */
 async function ricLavoroTerminato(id){
   const l = ricamiFind(id); if(!l) return;
+  if(!l.operatore){ showToast("Scegli prima l'operatore del lavoro"); openRicamo(id); return; }
   const ora = new Date().toISOString();
   (l.ricami||[]).forEach(r=>{ const s = ricInCorso(r); if(s) s.fine = ora; });
   l.stato = "Finito";
@@ -5227,11 +5247,21 @@ async function ricLavoroTerminato(id){
   const cambiati = [];
   ricCoda().forEach((x,i)=>{ if(ricNum(x.posizioneCoda)>0 && ricNum(x.posizioneCoda)!==i+1){ x.posizioneCoda = i+1; cambiati.push(x); } });
   for(const x of cambiati) await saveRicamo(x);
+  const completato = await ricCompletaOrdine(l);
   closeRicamo();
-  showToast("Lavoro terminato: tolto dalla coda dei ricami");
+  renderCurrentView();
+  showToast(completato ? "Lavoro terminato: l'ordine è ora in LAVORI COMPLETATI" : "Lavoro terminato: tolto dalla coda dei ricami");
 }
 async function ricRimettiInCoda(id){
   const l = ricamiFind(id); if(!l) return;
+  /* se l'ordine era stato completato (non ancora consegnato) torna in produzione, altrimenti verrebbe richiuso subito */
+  const o = l.orderId ? findItem("orders", l.orderId) : null;
+  if(o && o.stato==="Completato"){
+    const vecchio = o.stato; o.stato = "In produzione";
+    const saved = await upsertOneReturning("orders", o);
+    const i = state.orders.findIndex(x=>x.id===o.id);
+    if(saved){ if(i>=0) state.orders[i]=saved; } else { o.stato = vecchio; showToast("Ordine non aggiornato: riprova"); return; }
+  }
   l.stato = "Da fare";
   delete l.terminatoIl;
   l.posizioneCoda = ricCoda().filter(x=>x.id!==id).length + 1;
@@ -5281,6 +5311,8 @@ function ricRefreshCalc(id){
 }
 function ricSet(id, campo, val, rerender=false, soloCalcolo=false){
   const l = ricamiFind(id); if(!l) return;
+  if(campo==="stato" && val==="Finito" && l.stato!=="Finito"){ ricLavoroTerminato(id); return; }
+  if(campo==="stato" && val!=="Finito" && l.stato==="Finito"){ ricRimettiInCoda(id); return; }
   l[campo] = val;
   if(campo==="numFelpe") l.numFelpeManuale = String(val).trim()!=="";
   if(campo==="orderId" && val){
