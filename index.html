@@ -12634,6 +12634,7 @@ function renderDropbox(){
             ${connected?`
               <button class="btn btn-outline btn-sm" onclick="dropboxGoUp()">↑ Su</button>
               <button class="btn btn-outline btn-sm" onclick="dropboxPromptCreateFolder()">+ Cartella</button>
+              <button class="btn btn-outline btn-sm" onclick="openDropboxDuplicateFolders()" title="Trova e riunisce le cartelle dello stesso cliente">Riunisci cartelle doppie</button>
               <button class="btn btn-primary btn-sm" onclick="document.getElementById('dropboxUploadBox')?.classList.toggle('open')">Carica file</button>
             `:""}
           </div>
@@ -12812,13 +12813,62 @@ function dropboxWorkYearFolderName(year){
   return `${progressive}. lavori per data - ${year}`;
 }
 
-function jobDropboxBasePath(o){
-  const c=state.clients.find(x=>x.id===o.clientId);
-  const cliente=dropboxSafePathPart(c?clientDisplayNameBase(c):"Cliente");
+/* ---- Una sola cartella per cliente (per mese) ----
+   Prima di creare la cartella del cliente il gestionale guarda se nel mese esiste già una cartella
+   con un nome equivalente (maiuscole, accenti, punteggiatura, "srl", ordine nome/cognome,
+   ragione sociale o nome commerciale) e la riusa, invece di crearne una nuova. */
+const DROPBOX_LEGAL_TOKENS = new Set(["srl","srls","sas","snc","spa","sapa","scarl","scrl","sc","coop","soc","societa","ditta","c"]);
+const jobDropboxResolvedBase = {};
+function dropboxClientFolderKey(name){
+  const t=String(name||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase()
+    .replace(/s\.\s*r\.\s*l\.?/g," srl ").replace(/s\.\s*n\.\s*c\.?/g," snc ").replace(/s\.\s*a\.\s*s\.?/g," sas ").replace(/s\.\s*p\.\s*a\.?/g," spa ")
+    .replace(/[^a-z0-9]+/g," ").trim().split(" ").filter(Boolean);
+  const core=t.filter(w=>!DROPBOX_LEGAL_TOKENS.has(w));
+  return (core.length?core:t).sort().join(" ");
+}
+function dropboxClientFolderKeys(c){
+  if(!c) return new Set();
+  const v=[clientDisplayNameBase(c), clientDisplayName(c), c.ragioneSociale, c.nomeCommerciale, `${c.nome||""} ${c.cognome||""}`, dropboxSafePathPart(clientDisplayNameBase(c))];
+  return new Set(v.map(dropboxClientFolderKey).filter(k=>k && k!=="senza nome"));
+}
+function jobDropboxMonthParts(o){
   const d=jobDropboxArchiveDate(o);
   const year=d.getFullYear();
   const month=String(d.getMonth()+1).padStart(2,"0");
-  return `/${dropboxWorkYearFolderName(year)}/${year} - ${month}/CLIENTI/${cliente}`;
+  return {year,month,clientsBase:`/${dropboxWorkYearFolderName(year)}/${year} - ${month}/CLIENTI`};
+}
+function jobDropboxCacheKey(clientId,year,month){ return `dbxClientFolder:${clientId}:${year}-${month}`; }
+function jobDropboxBasePath(o){
+  if(jobDropboxResolvedBase[o.id]) return jobDropboxResolvedBase[o.id];
+  const c=state.clients.find(x=>x.id===o.clientId);
+  const {year,month,clientsBase}=jobDropboxMonthParts(o);
+  if(c){ try{ const cached=localStorage.getItem(jobDropboxCacheKey(c.id,year,month)); if(cached) return cached; }catch(e){} }
+  const cliente=dropboxSafePathPart(c?clientDisplayNameBase(c):"Cliente");
+  return `${clientsBase}/${cliente}`;
+}
+async function dropboxListAll(path,recursive=false){
+  let data=await dropboxApi("files/list_folder",{path,recursive,include_deleted:false});
+  const entries=[...(data.entries||[])];
+  let guard=0;
+  while(data.has_more && data.cursor && guard++<50){
+    try{ data=await dropboxApi("files/list_folder/continue",{cursor:data.cursor}); }catch(e){ console.warn("Dropbox continue",e); break; }
+    entries.push(...(data.entries||[]));
+  }
+  return entries;
+}
+/* Cerca nella cartella CLIENTI del mese una cartella che è già di questo cliente. */
+async function jobDropboxFindExistingClientFolder(clientsBase,c){
+  if(!c) return null;
+  const keys=dropboxClientFolderKeys(c);
+  if(!keys.size) return null;
+  let entries=[];
+  try{ entries=await dropboxListAll(clientsBase); }catch(e){ return null; }
+  const folders=entries.filter(x=>x[".tag"]==="folder");
+  const preferred=dropboxSafePathPart(clientDisplayNameBase(c)).toLowerCase();
+  const exact=folders.find(f=>String(f.name||"").toLowerCase()===preferred);
+  if(exact) return exact.path_display||`${clientsBase}/${exact.name}`;
+  const match=folders.find(f=>keys.has(dropboxClientFolderKey(f.name)));
+  return match ? (match.path_display||`${clientsBase}/${match.name}`) : null;
 }
 
 /* La cartella Dropbox è per cliente e mese: l'elenco di un ordine nasconde i file che portano il numero di un altro ordine. */
@@ -12947,22 +12997,142 @@ async function jobDropboxEnsureStructure(orderId){
 
   const c=state.clients.find(x=>x.id===o.clientId);
   const cliente=dropboxSafePathPart(c?clientDisplayNameBase(c):"Cliente");
-  const d=jobDropboxArchiveDate(o);
-  const year=d.getFullYear();
-  const month=String(d.getMonth()+1).padStart(2,"0");
+  const {year,month,clientsBase}=jobDropboxMonthParts(o);
   const yearBase=`/${dropboxWorkYearFolderName(year)}`;
   const monthBase=`${yearBase}/${year} - ${month}`;
-  const clientsBase=`${monthBase}/CLIENTI`;
-  const base=`${clientsBase}/${cliente}`;
 
   await jobDropboxEnsureFolder(yearBase);
   await jobDropboxEnsureFolder(monthBase);
   await jobDropboxEnsureFolder(clientsBase);
-  await jobDropboxEnsureFolder(base);
+  // Riusa la cartella del cliente se esiste già (anche con un nome scritto in modo diverso).
+  const existing=await jobDropboxFindExistingClientFolder(clientsBase,c);
+  const base=existing||`${clientsBase}/${cliente}`;
+  if(!existing) await jobDropboxEnsureFolder(base);
   for(const sub of JOB_DROPBOX_SUBFOLDERS){
     await jobDropboxEnsureFolder(`${base}/${sub}`);
   }
+  jobDropboxResolvedBase[o.id]=base;
+  if(c){ try{ localStorage.setItem(jobDropboxCacheKey(c.id,year,month),base); }catch(e){} }
+  document.querySelectorAll(`#jobDropboxShell-${o.id} .job-dropbox-path`).forEach(el=>{ el.textContent=base; });
   return base;
+}
+
+/* ============ RIUNIRE LE CARTELLE DOPPIE DEI CLIENTI ============ */
+let dropboxDupGroups = [];
+function dropboxClientForFolderName(name){
+  const key=dropboxClientFolderKey(name);
+  const hits=(state.clients||[]).filter(c=>dropboxClientFolderKeys(c).has(key));
+  return hits.length===1 ? hits[0] : null;
+}
+async function dropboxScanDuplicateClientFolders(){
+  const startMonth=DROPBOX_ARCHIVE_START_DATE.slice(0,7);
+  const root=await dropboxListAll("");
+  const years=root.filter(x=>x[".tag"]==="folder" && /^\d+\. lavori per data - (\d{4})$/i.test(x.name||""))
+    .filter(x=>Number(String(x.name).match(/(\d{4})$/)[1])>=Number(startMonth.slice(0,4)));
+  const groups=[];
+  for(const y of years){
+    let months=[];
+    try{ months=(await dropboxListAll(y.path_display)).filter(x=>x[".tag"]==="folder" && /^\d{4} - \d{2}$/.test(x.name||"")); }catch(e){ continue; }
+    for(const m of months){
+      const ym=String(m.name).replace(" - ","-");
+      if(ym<startMonth) continue;
+      let folders=[];
+      try{ folders=(await dropboxListAll(`${m.path_display}/CLIENTI`)).filter(x=>x[".tag"]==="folder"); }catch(e){ continue; }
+      const byKey={};
+      for(const f of folders){
+        const c=dropboxClientForFolderName(f.name);
+        const k=c?("c:"+c.id):("n:"+dropboxClientFolderKey(f.name));
+        (byKey[k]=byKey[k]||{client:c,folders:[]}).folders.push(f);
+      }
+      for(const g of Object.values(byKey)){
+        if(g.folders.length<2) continue;
+        const preferred=g.client?dropboxSafePathPart(clientDisplayNameBase(g.client)).toLowerCase():"";
+        g.folders.sort((a,b)=>(String(b.name).toLowerCase()===preferred)-(String(a.name).toLowerCase()===preferred) || String(a.name).localeCompare(String(b.name),"it"));
+        groups.push({mese:m.name, cliente:g.client?clientDisplayNameBase(g.client):g.folders[0].name, target:g.folders[0], others:g.folders.slice(1)});
+      }
+    }
+  }
+  return groups;
+}
+async function openDropboxDuplicateFolders(){
+  if(!dropboxIsConnected()){ showToast("Dropbox non è collegato"); return; }
+  document.getElementById("modalBody").innerHTML=`
+    <button class="close-x" onclick="closeModal()">×</button>
+    <h2>Cartelle doppie dei clienti</h2>
+    <p style="color:var(--muted);">Cerco nell'archivio Dropbox (da ottobre 2026) le cartelle dello stesso cliente nello stesso mese…</p>`;
+  document.getElementById("modalBackdrop").classList.add("open");
+  try{
+    dropboxDupGroups=await dropboxScanDuplicateClientFolders();
+  }catch(err){
+    document.getElementById("modalBody").innerHTML=`<button class="close-x" onclick="closeModal()">×</button><h2>Cartelle doppie dei clienti</h2><p>Errore Dropbox: ${escapeHtml(err?.message||String(err))}</p>`;
+    return;
+  }
+  renderDropboxDuplicateFolders();
+}
+function renderDropboxDuplicateFolders(msg=""){
+  const g=dropboxDupGroups;
+  document.getElementById("modalBody").innerHTML=`
+    <button class="close-x" onclick="closeModal()">×</button>
+    <h2>Cartelle doppie dei clienti</h2>
+    ${msg?`<div class="dropbox-status" style="margin-bottom:10px;">${msg}</div>`:""}
+    ${!g.length?`<p>Nessuna cartella doppia trovata. Ogni cliente ha una sola cartella per mese.</p>`:`
+      <p style="color:var(--muted);">Per ogni cliente i file delle cartelle doppie vengono spostati nella cartella che resta (in verde). Le cartelle vuote finiscono nel cestino di Dropbox, da cui si possono recuperare per 30 giorni. Nessun file viene cancellato.</p>
+      <div style="display:flex;flex-direction:column;gap:8px;max-height:55vh;overflow:auto;">
+        ${g.map((x,i)=>`
+          <label style="display:flex;gap:10px;align-items:flex-start;border:1px solid #E2E8F0;border-radius:10px;padding:10px;">
+            <input type="checkbox" class="dbx-dup-check" data-i="${i}" checked style="margin-top:3px;">
+            <div>
+              <div><strong>${escapeHtml(x.cliente)}</strong> · <span style="color:var(--muted);">${escapeHtml(x.mese)}</span></div>
+              <div style="color:#2FA66A;font-weight:700;">Resta: ${escapeHtml(x.target.name)}</div>
+              ${x.others.map(o=>`<div style="color:#E5484D;">Unisci e svuota: ${escapeHtml(o.name)}</div>`).join("")}
+            </div>
+          </label>`).join("")}
+      </div>
+      <div class="form-actions">
+        <button class="btn btn-primary" id="dbxDupRun" onclick="runDropboxDuplicateMerge()">Riunisci le selezionate</button>
+        <button class="btn btn-outline" onclick="closeModal()">Annulla</button>
+      </div>`}`;
+}
+async function dropboxMergeFolderInto(src,dst){
+  const entries=await dropboxListAll(src);
+  let dstNames={};
+  try{ (await dropboxListAll(dst)).forEach(x=>{ dstNames[String(x.name).toLowerCase()]=x; }); }catch(e){}
+  let moved=0;
+  for(const e of entries){
+    const same=dstNames[String(e.name).toLowerCase()];
+    if(e[".tag"]==="folder" && same && same[".tag"]==="folder"){
+      moved+=await dropboxMergeFolderInto(e.path_display,same.path_display);
+      try{ await dropboxApi("files/delete_v2",{path:e.path_display}); }catch(err){ console.warn("Cartella vuota non eliminata",e.path_display,err); }
+    }else{
+      await dropboxApi("files/move_v2",{from_path:e.path_display,to_path:`${dst}/${e.name}`,autorename:true});
+      moved++;
+    }
+  }
+  return moved;
+}
+async function runDropboxDuplicateMerge(){
+  const sel=[...document.querySelectorAll(".dbx-dup-check:checked")].map(x=>dropboxDupGroups[Number(x.dataset.i)]).filter(Boolean);
+  if(!sel.length){ showToast("Nessuna cartella selezionata"); return; }
+  const btn=document.getElementById("dbxDupRun"); if(btn){ btn.disabled=true; btn.textContent="Sto riunendo…"; }
+  let ok=0, errori=[];
+  for(const g of sel){
+    for(const other of g.others){
+      try{
+        await dropboxMergeFolderInto(other.path_display,g.target.path_display);
+        await dropboxApi("files/delete_v2",{path:other.path_display});
+        ok++;
+      }catch(err){
+        console.error("Unione cartelle",other.path_display,err);
+        errori.push(`${other.name}: ${err?.message||err}`);
+        if(/move|not allowed|non consentit|route/i.test(String(err?.message||""))) break;
+      }
+    }
+  }
+  try{ Object.keys(localStorage).filter(k=>k.startsWith("dbxClientFolder:")).forEach(k=>localStorage.removeItem(k)); }catch(e){}
+  Object.keys(jobDropboxResolvedBase).forEach(k=>delete jobDropboxResolvedBase[k]);
+  try{ dropboxDupGroups=await dropboxScanDuplicateClientFolders(); }catch(e){ dropboxDupGroups=[]; }
+  renderDropboxDuplicateFolders(`${ok} cartelle riunite.${errori.length?` <br><span style="color:#E5484D;">Problemi: ${errori.map(escapeHtml).join("<br>")}</span>`:""}`);
+  if(currentView==="dropbox") dropboxLoadFolder(dropboxCurrentPath);
 }
 
 async function jobDropboxInit(orderId){
@@ -20291,7 +20461,7 @@ if("serviceWorker" in navigator){
 
 window.addEventListener("error",e=>{ try{ showToast("Errore: "+(e.message||"sconosciuto")); }catch(_){} });
 /* Etichetta versione (in basso a sinistra, piccola) per capire quale versione è aperta */
-(function(){ const d=document.createElement("div"); d.textContent="v. 18/11 11:00"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
+(function(){ const d=document.createElement("div"); d.textContent="v. 15/12 19:30"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
 
 /* Avviso "nuova versione disponibile": compare solo se la versione online cambia davvero (2 controlli di fila uguali) */
 (function(){
