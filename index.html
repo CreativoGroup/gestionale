@@ -7912,6 +7912,51 @@ function createOrderFromWhatsapp(waId){
     return;
   }
   newOrderForClient(client.id);
+  pendingWhatsappOrderContext={waId:conv.waId, clientId:client.id};
+}
+/* Ordine creato da WhatsApp: i file ricevuti in chat finiscono in Dropbox > FILE RICEVUTI della scheda.
+   Si prendono documenti, foto e video arrivati dopo l'ordine precedente del cliente (massimo 30 giorni). */
+let pendingWhatsappOrderContext = null;
+function whatsappOrderMediaMessages(waId, order){
+  const key=normalizeWaPhone(waId);
+  const conv=whatsappConversationGroups().find(x=>x.waId===waId || normalizeWaPhone(x.phone||x.waId)===key);
+  if(!conv) return [];
+  const limite=Date.now()-30*86400000;
+  const prec=Math.max(0,...(state.orders||[]).filter(o=>o.id!==order.id && o.clientId===order.clientId && o.createdAt)
+    .map(o=>Date.parse(o.createdAt)||0));
+  const da=Math.max(prec, limite);
+  return (conv.messages||[]).filter(m=>m.direction!=="outbound"
+    && ["document","image","video"].includes(String(m.messageType||"").toLowerCase())
+    && (Date.parse(m.messageTimestamp||m.createdAt||"")||0)>=da).slice(-20);
+}
+async function runWhatsappOrderMediaCopy(order, ctx){
+  let r=null;
+  try{ r=await copyWhatsappOrderMediaToDropbox(order, ctx); }
+  catch(err){ console.error("File WhatsApp nell'ordine", err); r={uploaded:0,total:0,error:String(err?.message||err)}; }
+  if(r.uploaded>0){
+    const failed=(r.total||0)-r.uploaded;
+    showToast(failed>0 ? `${r.uploaded}/${r.total} file WhatsApp copiati in Dropbox > FILE RICEVUTI` : `${r.uploaded} file WhatsApp copiat${r.uploaded===1?'o':'i'} in Dropbox > FILE RICEVUTI`);
+    jobDropboxUiState[order.id]={folder:"FILE RICEVUTI"};
+    try{ jobDropboxSelectFolder(order.id,"FILE RICEVUTI"); }catch(_){}
+  }else if(r.reason==="no_attachments"){
+    showToast("Nessun file recente nella chat WhatsApp da copiare");
+  }else{
+    showToast("File WhatsApp non copiati: controlla Dropbox");
+  }
+}
+async function copyWhatsappOrderMediaToDropbox(order, ctx){
+  const msgs=whatsappOrderMediaMessages(ctx.waId, order);
+  if(!msgs.length) return {uploaded:0,total:0,reason:"no_attachments"};
+  await jobDropboxEnsureStructure(order.id);
+  let uploaded=0;
+  for(const m of msgs){
+    try{
+      const {name, blob}=await fetchWhatsappMedia(m.id);
+      await dropboxUploadBlob(`${jobDropboxBasePath(order)}/FILE RICEVUTI/${jobDropboxFileName(order, name)}`, blob);
+      uploaded++;
+    }catch(err){ console.error("Copia file WhatsApp nell'ordine", m.id, err); }
+  }
+  return {uploaded,total:msgs.length};
 }
 
 
@@ -10305,6 +10350,13 @@ function newOrderForClient(clientId, leadId=null){
     }
   }
   pendingLeadOrderConversion = leadId ? {leadId, clientId} : null;
+  pendingWhatsappOrderContext = null;
+  if(leadId){
+    const _wl=(state.leads||[]).find(x=>x.id===leadId);
+    if(_wl && String(_wl.fonte||"")==="whatsapp_ordine" && normalizeWaPhone(_wl.telefono)){
+      pendingWhatsappOrderContext={waId:normalizeWaPhone(_wl.telefono), clientId};
+    }
+  }
   if(leadId){
     pendingOrderDescription = "";
     const _ld=(state.leads||[]).find(x=>x.id===leadId);
@@ -13577,8 +13629,11 @@ async function addOrderInner(){
       await markLeadConvertedToOrder(ctx.leadId, clientId, dup.id);
     }
     pendingGmailOrderMessageId=null; pendingGmailOrderContext=null; pendingOrderDescription="";
+    const _waDup=(pendingWhatsappOrderContext && pendingWhatsappOrderContext.clientId===clientId) ? pendingWhatsappOrderContext : null;
+    pendingWhatsappOrderContext=null;
     try{ if(orderFormOpen) toggleForm('orderForm'); }catch(_){}
     openJobCard(dup.id);
+    if(_waDup) runWhatsappOrderMediaCopy(dup, _waDup);
     return;
   }
 
@@ -13614,12 +13669,20 @@ async function addOrderInner(){
     pendingGmailOrderContext=null;
   }
 
+  const waCtx=(pendingWhatsappOrderContext && pendingWhatsappOrderContext.clientId===clientId) ? pendingWhatsappOrderContext : null;
+  pendingWhatsappOrderContext=null;
+
   orderFormOpen = false;
   const orderFormEl=document.getElementById('orderForm');
   if(orderFormEl) orderFormEl.classList.remove('open');
   renderOrdini();
   openJobCard(savedOrder.id);
 
+  if(waCtx){
+    showToast(savedOrder.numero ? `Ordine #${savedOrder.numero} creato · copio i file WhatsApp in Dropbox…` : "Ordine creato · copio i file WhatsApp in Dropbox…");
+    runWhatsappOrderMediaCopy(savedOrder, waCtx);
+    return;
+  }
   if(!gmailCtx){
     showToast(savedOrder.numero ? `Ordine #${savedOrder.numero} creato` : "Ordine creato");
     return;
