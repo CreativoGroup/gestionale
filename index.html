@@ -2060,6 +2060,21 @@
 .flow-badge.overdue{background:#ffe0dd;color:#c9362e;}
 .flow-badge.important{background:#fff0c7;color:#9c6800;}
 .flow-empty{padding:28px 8px;text-align:center;color:#8793a3;font-size:13px;}
+/* Categorie nel flusso di lavoro */
+.flow-cat-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px;}
+.flow-cat-chip{display:inline-flex;align-items:center;gap:7px;min-height:38px;border:1px solid #dce3eb;border-radius:999px;background:#fff;color:#334155;padding:7px 14px;font-size:13px;font-weight:800;cursor:pointer;font-family:inherit;}
+.flow-cat-chip b{background:#f1f5f9;color:#475569;border-radius:999px;padding:1px 8px;font-size:11.5px;}
+.flow-cat-chip.active{background:var(--cc,#172033);border-color:var(--cc,#172033);color:#fff;}
+.flow-cat-chip.active b{background:rgba(255,255,255,.25);color:#fff;}
+.flow-cat-chip.active .flow-cat-dot{background:#fff;}
+.flow-cat-group-btn{margin-left:auto;min-height:38px;}
+.flow-cat-dot{width:9px;height:9px;border-radius:50%;background:var(--cc,#94a3b8);flex:0 0 auto;display:inline-block;}
+.flow-cat-group{margin-bottom:6px;}
+.flow-cat-head{display:flex;align-items:center;gap:7px;margin:4px 2px 8px;padding:6px 10px;border-radius:10px;background:rgba(255,255,255,.75);border-left:4px solid var(--cc,#94a3b8);font-size:12px;font-weight:900;color:#243142;text-transform:uppercase;letter-spacing:.3px;}
+.flow-cat-head .flow-cat-count{margin-left:auto;font-size:11px;color:#64748b;background:#f1f5f9;border-radius:999px;padding:1px 8px;}
+.flow-cat-tags{display:flex;gap:5px;flex-wrap:wrap;margin-top:8px;}
+.flow-cat-tag{font-size:10.5px;font-weight:800;color:var(--cc,#64748b);border:1px solid var(--cc,#cbd5e1);border-radius:999px;padding:2px 8px;background:#fff;}
+@media(max-width:720px){.flow-cat-group-btn{margin-left:0;}}
 
 @media(max-width:1180px){
   .flow-toolbar{grid-template-columns:1fr 1fr 1fr;}
@@ -13802,8 +13817,29 @@ let flussoFilters = {
   delivery:"",
   macchina:"",
   important:false,
-  external:false
+  external:false,
+  categoria:(()=>{try{return localStorage.getItem("flowCategoria")||"";}catch(e){return "";}})(),
+  raggruppa:(()=>{try{return localStorage.getItem("flowRaggruppa")!=="0";}catch(e){return true;}})()
 };
+/* Categorie nel flusso di lavoro: colori e categoria principale di un ordine */
+const FLOW_CAT_COLORS = {"Stampa":"#7c3aed","Ricamo":"#db2777","Allestimenti":"#0891b2","Gadget":"#ea580c","Stampante Xerox":"#475569","Servizio":"#16a34a","Fornitori":"#2563eb","Altri fornitori":"#0d9488","":"#94a3b8"};
+function flowCatColor(c){ return FLOW_CAT_COLORS[c] || "#64748b"; }
+function flowCatName(c){ return c ? catLabel(c) : "Senza categoria"; }
+function flowMainCategory(o){
+  const cats=orderCategorie(o);
+  return cats.find(c=>c!=="Servizio") || cats[0] || "";
+}
+function flowCatOrder(c){ const i=CATEGORIES.indexOf(c); return c==="" ? 999 : (i<0 ? 500 : i); }
+function setFlowCategoria(c){
+  flussoFilters.categoria = flussoFilters.categoria===c ? "" : c;
+  try{ localStorage.setItem("flowCategoria", flussoFilters.categoria); }catch(e){}
+  renderFlusso();
+}
+function toggleFlowRaggruppa(){
+  flussoFilters.raggruppa=!flussoFilters.raggruppa;
+  try{ localStorage.setItem("flowRaggruppa", flussoFilters.raggruppa?"1":"0"); }catch(e){}
+  renderFlusso();
+}
 
 function flowDateKey(date){
   if(!date) return "";
@@ -13901,6 +13937,13 @@ function renderFlusso(){
     const m=String(f.macchina).trim().toLowerCase();
     list=list.filter(o=>(o.righe||[]).some(r=>[r.sottocategoria,r.fornitore,r.categoria].join(" ").toLowerCase().includes(m)));
   }
+  /* Conteggi per le linguette delle categorie (calcolati prima del filtro categoria) */
+  const flowCatCounts={};
+  list.forEach(o=>{ const cs=orderCategorie(o); (cs.length?cs:[""]).forEach(c=>{ flowCatCounts[c]=(flowCatCounts[c]||0)+1; }); });
+  const flowCatTotal=list.length;
+  if(f.categoria==="__none") list=list.filter(o=>!orderCategorie(o).length);
+  else if(f.categoria) list=list.filter(o=>orderCategorie(o).includes(f.categoria));
+
   if(f.delivery==="today") list=list.filter(o=>flowDateKey(o.dataConsegna)===today);
   if(f.delivery==="soon") list=list.filter(o=>{
     const days=flowDaysFromToday(o.dataConsegna);
@@ -13970,6 +14013,7 @@ function renderFlusso(){
         </span>
       </div>
 
+      ${orderCategorie(o).length?`<div class="flow-cat-tags">${orderCategorie(o).map(cat=>`<span class="flow-cat-tag" style="--cc:${flowCatColor(cat)}">${escapeHtml(catLabel(cat))}</span>`).join("")}</div>`:""}
       <div class="flow-badges">
         ${o.importante?`<span class="flow-badge important">★ IMPORTANTE</span>`:""}
         ${external?`<span class="flow-badge external">ESTERNA · ${escapeHtml(flowExternalSupplier(o))}</span>`:""}
@@ -13999,6 +14043,15 @@ function renderFlusso(){
       <button class="flow-toggle ${f.external?'active':''}" onclick="toggleFlowFilter('external')">▣ Lavorazioni esterne</button>
     </div>
 
+    <div class="flow-cat-bar">
+      <button class="flow-cat-chip ${!f.categoria?'active':''}" onclick="setFlowCategoria('')">Tutte <b>${flowCatTotal}</b></button>
+      ${[...CATEGORIES.filter(c=>flowCatCounts[c]||f.categoria===c), ...(flowCatCounts[""]?[""]:[])].map(c=>{
+        const key=c===""?"__none":c;
+        return `<button class="flow-cat-chip ${f.categoria===key?'active':''}" style="--cc:${flowCatColor(c)}" onclick="setFlowCategoria('${escapeHtml(key)}')"><span class="flow-cat-dot"></span>${escapeHtml(flowCatName(c))} <b>${flowCatCounts[c]||0}</b></button>`;
+      }).join("")}
+      <button class="flow-toggle flow-cat-group-btn ${f.raggruppa?'active':''}" onclick="toggleFlowRaggruppa()" title="Dentro ogni colonna divide i lavori per categoria">☰ Dividi per categoria</button>
+    </div>
+
     <div class="flow-summary">
       <div class="flow-stat start">
         <div class="flow-stat-icon">≡</div>
@@ -14026,7 +14079,14 @@ function renderFlusso(){
             <div class="flow-col-title">${stage.label}</div>
             <div class="flow-col-count">${items.length}</div>
           </div>
-          ${items.length ? items.map(renderCard).join("") : `<div class="flow-empty">Nessun lavoro</div>`}
+          ${!items.length ? `<div class="flow-empty">Nessun lavoro</div>` : (!f.raggruppa || f.categoria) ? items.map(renderCard).join("") : (()=>{
+            const groups={};
+            items.forEach(o=>{ const c=flowMainCategory(o); (groups[c]=groups[c]||[]).push(o); });
+            return Object.keys(groups).sort((a,b)=>flowCatOrder(a)-flowCatOrder(b)).map(c=>`<div class="flow-cat-group" style="--cc:${flowCatColor(c)}">
+              <div class="flow-cat-head"><span class="flow-cat-dot"></span>${escapeHtml(flowCatName(c))}<span class="flow-cat-count">${groups[c].length}</span></div>
+              ${groups[c].map(renderCard).join("")}
+            </div>`).join("");
+          })()}
         </section>`;
       }).join("")}
     </div>
@@ -20524,7 +20584,7 @@ if("serviceWorker" in navigator){
 
 window.addEventListener("error",e=>{ try{ showToast("Errore: "+(e.message||"sconosciuto")); }catch(_){} });
 /* Etichetta versione (in basso a sinistra, piccola) per capire quale versione è aperta */
-(function(){ const d=document.createElement("div"); d.textContent="v. 15/12 19:30"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
+(function(){ const d=document.createElement("div"); d.textContent="v. 16/12 17:40"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
 
 /* Avviso "nuova versione disponibile": compare solo se la versione online cambia davvero (2 controlli di fila uguali) */
 (function(){
