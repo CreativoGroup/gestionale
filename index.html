@@ -4485,9 +4485,30 @@ function applyNewOrderDates(order, force){
   return order;
 }
 /* Il cliente ha già avuto almeno un ordine "da fatturare" o "fatturato"? */
+/* Vale anche per le schede doppie dello stesso cliente (stessa partita IVA o stesso nome)
+   e per gli ordini passati con l'IVA applicata. */
+function invoiceClientKeys(c){
+  if(!c) return [];
+  const norm=v=>String(v||"").toLowerCase().replace(/\b(s\.?r\.?l\.?s?|s\.?p\.?a\.?|s\.?n\.?c\.?|s\.?a\.?s\.?)\b/g," ").replace(/[^a-z0-9]+/g,"");
+  const keys=[];
+  const piva=String(c.partitaIva||"").replace(/[^0-9a-z]/gi,"").toLowerCase();
+  if(piva.length>=8) keys.push("piva:"+piva);
+  if(c.tipo==="Business"){
+    [c.ragioneSociale,c.nomeCommerciale].forEach(n=>{ const k=norm(n); if(k.length>=4) keys.push("nome:"+k); });
+  }
+  return keys;
+}
+function relatedClientIds(clientId){
+  const ids=new Set([clientId]);
+  const me=(state.clients||[]).find(c=>c.id===clientId);
+  const keys=invoiceClientKeys(me);
+  if(keys.length) (state.clients||[]).forEach(c=>{ if(c && c.id!==clientId && invoiceClientKeys(c).some(k=>keys.includes(k))) ids.add(c.id); });
+  return ids;
+}
 function clientHasInvoicedOrders(clientId, excludeOrderId){
   if(!clientId) return false;
-  return (state.orders||[]).some(o=>o && o.clientId===clientId && o.id!==excludeOrderId && (o.daFatturare || o.fatturato));
+  const ids=relatedClientIds(clientId);
+  return (state.orders||[]).some(o=>o && ids.has(o.clientId) && o.id!==excludeOrderId && (o.daFatturare || o.fatturato || o.ivaApplicata));
 }
 /* ============ RICAMI FELPE PER REPARTI · PIANIFICAZIONE ============
    Ogni "lavoro ricamo" ha: numero di felpe, i ricami (posizione, punti, macchina) e le sessioni reali (avvio/fine).
@@ -13647,6 +13668,7 @@ async function addOrderInner(){
     const _waDup=(pendingWhatsappOrderContext && pendingWhatsappOrderContext.clientId===clientId) ? pendingWhatsappOrderContext : null;
     pendingWhatsappOrderContext=null;
     try{ if(orderFormOpen) toggleForm('orderForm'); }catch(_){}
+    if(!dup.daFatturare && !dup.fatturato && clientHasInvoicedOrders(clientId, dup.id)){ dup.ivaApplicata=true; dup.daFatturare=true; await upsertOne('orders', dup); }
     openJobCard(dup.id);
     if(_waDup) runWhatsappOrderMediaCopy(dup, _waDup);
     return;
@@ -15455,10 +15477,11 @@ function renderChangeOrderClientList(orderId){
 async function confirmChangeOrderClient(orderId, clientId){
   const o=findItem('orders',orderId); if(!o) return;
   if(!confirm(`Spostare questo ordine su ${clientName(clientId)}?\n\nI pagamenti già registrati seguono l'ordine. I file già salvati in Dropbox restano nella cartella del cliente precedente.`)) return;
-  const oldClient=o.clientId;
+  const oldClient=o.clientId, oldIva=o.ivaApplicata, oldFatt=o.daFatturare;
   o.clientId=clientId;
+  if(!o.fatturato && clientHasInvoicedOrders(clientId, o.id)){ o.ivaApplicata=true; o.daFatturare=true; }
   const saved=await upsertOneReturning('orders',o);
-  if(!saved){ o.clientId=oldClient; showToast("Cliente non cambiato: riprova"); openJobCard(orderId); return; }
+  if(!saved){ o.clientId=oldClient; o.ivaApplicata=oldIva; o.daFatturare=oldFatt; showToast("Cliente non cambiato: riprova"); openJobCard(orderId); return; }
   const i=state.orders.findIndex(x=>x.id===orderId);
   if(i>=0) state.orders[i]=saved;
   let pagCambiati=false;
