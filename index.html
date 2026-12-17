@@ -14408,7 +14408,8 @@ function orderStageMessage(kind, orderId, forMail=false){
     return `${saluto}\n\nl'ordine è in produzione. Avviseremo appena sarà pronto.${chiusura}`;
   }
 
-  return avvisoClienteDefaultText(orderId)+chiusura;
+  // Messaggio "lavoro pronto": su WhatsApp si firma come Team Creativò.
+  return avvisoClienteDefaultText(orderId)+(forMail ? "" : "\n\nGrazie mille,\nTeam Creativò");
 }
 
 function openOrderWhatsappStage(orderId, kind){
