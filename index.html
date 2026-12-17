@@ -12974,14 +12974,12 @@ function jobDropboxCurrentFolder(orderId){
   return jobDropboxUiState[orderId]?.folder || "FILE RICEVUTI";
 }
 
+/* Il file caricato nella cartella dell'ordine tiene il suo nome originale
+   (niente più prefisso "numero - descrizione -"). Si tolgono solo i caratteri
+   che Dropbox non accetta. */
 function jobDropboxFileName(o,originalName,descriptionHint=""){
-  const numero=dropboxSafePathPart(o?.numero||o?.id||"Ordine");
-  const categorie=typeof orderCategorie==="function" ? orderCategorie(o).join(" ") : "";
-  const descrizione=dropboxSafePathPart(o?.descrizione||descriptionHint||categorie||"Lavorazione").slice(0,80);
   const originale=dropboxSafePathPart(originalName||"file");
-  const prefix=`${numero} - ${descrizione} - `;
-  const maxOriginal=Math.max(30,220-prefix.length);
-  return `${prefix}${originale.slice(0,maxOriginal)}`;
+  return originale.slice(0,240) || "file";
 }
 
 function renderJobDropboxBlock(o,c){
