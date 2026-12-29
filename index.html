@@ -5236,7 +5236,7 @@ function openRicamo(id){
       <div class="field"><label>Nome del lavoro (facoltativo)</label>${inp(l.titolo, `ricSet('${l.id}','titolo',this.value.trim(),true)`, `placeholder="${escapeHtml(o?clientName(o.clientId):"Es. Cardiologia San Raffaele")}"`)}</div>
       <div class="field"><label>Numero di felpe</label><input type="number" min="0" value="${ricFelpe(l)||""}" oninput="ricSet('${l.id}','numFelpe',this.value,false,true)" onchange="ricSet('${l.id}','numFelpe',this.value,true)">
         ${l.orderId&&!l.numFelpeManuale?`<div style="font-size:11px;color:var(--muted);">preso dall'ordine</div>`:l.orderId?`<a href="#" style="font-size:11px;" onclick="event.preventDefault();ricSet('${l.id}','numFelpeManuale',false,true)">riprendi dall'ordine</a>`:""}</div>
-      <div class="field"><label>Operatore</label><select onchange="ricSet('${l.id}','operatore',this.value)"><option value="">— scegli —</option>${WORKERS.map(w=>`<option ${w===l.operatore?"selected":""}>${w}</option>`).join("")}</select></div>
+      <div class="field"><label>Operatore (facoltativo)</label><select onchange="ricSet('${l.id}','operatore',this.value)"><option value="">— nessuno —</option>${WORKERS.map(w=>`<option ${w===l.operatore?"selected":""}>${w}</option>`).join("")}</select></div>
       ${o ? `<div class="field"><label>Inizio lavoro</label><input type="date" value="${escapeHtml(ricInizioOrdine(l))}" onchange="ricSetInizioOrdine('${l.id}',this.value)">
           <div style="font-size:11px;color:var(--muted);">${getWorkStartMeta(o)?.date ? "uguale alla scheda di lavoro (cambia anche lì)" : "calcolata dalla scheda di lavoro (cambia anche lì)"} · non sposta la coda dei ricami, che parte da adesso</div></div>`
         : `<div class="field"><label>Inizio previsto</label><input type="datetime-local" value="${escapeHtml(l.inizioPrevisto||"")}" onchange="ricSet('${l.id}','inizioPrevisto',this.value)"></div>`}
@@ -5336,7 +5336,6 @@ async function ricamiTerminatiAiCompletati(){
    passa a "Completato". Le macchine ancora avviate vengono fermate e i lavori dopo salgono di un posto. */
 async function ricLavoroTerminato(id){
   const l = ricamiFind(id); if(!l) return;
-  if(!l.operatore){ showToast("Scegli prima l'operatore del lavoro"); openRicamo(id); return; }
   const ora = new Date().toISOString();
   (l.ricami||[]).forEach(r=>{ const s = ricInCorso(r); if(s) s.fine = ora; });
   l.stato = "Finito";
@@ -5468,10 +5467,9 @@ function ricDelRiga(id, rid){
 function ricStart(id, rid){
   const l = ricamiFind(id); if(!l) return;
   const r = (l.ricami||[]).find(x=>x.id===rid); if(!r) return;
-  if(!l.operatore){ showToast("Scegli prima l'operatore del lavoro"); return; }
   if(ricInCorso(r)) return;
   r.sessioni = r.sessioni || [];
-  r.sessioni.push({inizio:new Date().toISOString(), fine:"", operatore:l.operatore});
+  r.sessioni.push({inizio:new Date().toISOString(), fine:"", operatore:l.operatore||""});
   if((l.stato||"Da fare")==="Da fare") l.stato = "In corso";
   saveRicamo(l); openRicamo(id);
 }
