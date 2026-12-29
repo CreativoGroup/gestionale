@@ -2678,6 +2678,19 @@
     text-overflow:ellipsis;
     white-space:nowrap;
   }
+  .jdb-rename{display:flex;flex-wrap:wrap;gap:6px;align-items:center;}
+  .jdb-rename input{
+    flex:1 1 200px;
+    min-width:0;
+    min-height:36px;
+    border:1px solid #DDE3EA;
+    border-radius:10px;
+    background:#fff;
+    font:inherit;
+    font-size:13px;
+    padding:6px 9px;
+  }
+  .jdb-rename-ext{color:#7B8794;font-size:12.5px;font-weight:700;}
   .job-dropbox-file-meta{
     color:#7B8794;
     font-size:10.5px;
@@ -13007,6 +13020,8 @@ async function dropboxFetchContent(fileRef,route="files/download"){
   return await res.blob();
 }
 
+/* Per i pulsanti dei file: anche l'apostrofo va codificato, altrimenti con nomi come "dell'orto.pdf" non funzionano */
+function dropboxEncAttr(value){ return encodeURIComponent(value).replace(/'/g,"%27"); }
 function dropboxFormatBytes(n){
   n=Number(n)||0;
   if(n<1024) return n+" B";
@@ -13106,8 +13121,8 @@ async function dropboxLoadFolder(path=""){
     if(list) list.innerHTML=entries.map(item=>{
       const isFolder=item[".tag"]==="folder";
       const pathLower=item.path_lower||item.path_display||"";
-      const safePath=encodeURIComponent(pathLower);
-      const safeName=encodeURIComponent(item.name||"file");
+      const safePath=dropboxEncAttr(pathLower);
+      const safeName=dropboxEncAttr(item.name||"file");
       return `
         <div class="dropbox-row" ${isFolder?`onclick="dropboxOpenFolder(decodeURIComponent('${safePath}'))"`:""}>
           <div class="dropbox-file-main">
@@ -13616,8 +13631,8 @@ async function jobDropboxLoad(orderId,folder){
     box.innerHTML=files.map(file=>{
       const pathLower=file.path_lower||file.path_display||"";
       const fileRef=file.id||pathLower;
-      const safePath=encodeURIComponent(fileRef);
-      const safeName=encodeURIComponent(file.name||"file");
+      const safePath=dropboxEncAttr(fileRef);
+      const safeName=dropboxEncAttr(file.name||"file");
       return `
         <div class="job-dropbox-file">
           <div style="min-width:0;">
@@ -13627,6 +13642,7 @@ async function jobDropboxLoad(orderId,folder){
           <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:flex-end;">
             <button class="btn btn-outline btn-sm" onclick="completedSheetPreviewDropboxFile('${safePath}','${safeName}')">Visualizza</button>
             <button class="btn btn-outline btn-sm" onclick="jobDropboxDownloadEncoded('${safePath}','${safeName}')">Scarica</button>
+            <button class="btn btn-outline btn-sm" title="Cambia il nome del file" data-path="${escapeHtml(file.path_display||file.path_lower||"")}" onclick="jobDropboxRenameOpen(this,'${orderId}','${safePath}','${safeName}')">✏️ Rinomina</button>
             <button class="btn btn-outline btn-sm" title="Elimina definitivamente" aria-label="Elimina definitivamente" style="border-color:var(--danger);color:var(--danger);" onclick="jobDropboxDelete('${orderId}','${safePath}','${safeName}')">🗑 Elimina</button>
             ${JOB_DROPBOX_SUBFOLDERS.filter(f=>f!==selected).map(f=>`<button class="jdb-mv" data-tone="${jobDropboxTone(f)}" title="Copia anche in ${escapeHtml(f.replace("FILE ","").toLowerCase())}" onclick="jobDropboxMove('${orderId}','${safePath}','${safeName}','${escapeHtml(selected)}','${escapeHtml(f)}')">➜ <i></i>${escapeHtml(f.replace("FILE ",""))}</button>`).join("")}
           </div>
@@ -13638,6 +13654,96 @@ async function jobDropboxLoad(orderId,folder){
   }
 }
 
+/* Rinomina di un file dalla scheda di lavoro: il nome diventa una casella; l'estensione (.pdf, .ai…) resta fissa. */
+function jobDropboxSplitName(name){
+  const m=String(name||"").match(/^(.+)(\.[A-Za-z0-9]{1,8})$/);
+  return m ? {stem:m[1],ext:m[2]} : {stem:String(name||""),ext:""};
+}
+function jobDropboxRenameOpen(btn,orderId,refEnc,nameEnc){
+  const nameEl=btn.closest(".job-dropbox-file")?.querySelector(".job-dropbox-file-name");
+  if(!nameEl) return;
+  const already=nameEl.parentElement.querySelector(".jdb-rename input");
+  if(already){ already.focus(); return; }
+
+  const oldName=decodeURIComponent(nameEnc);
+  const {stem,ext}=jobDropboxSplitName(oldName);
+  const form=document.createElement("div");
+  form.className="jdb-rename";
+  form.innerHTML=`
+    <input type="text" maxlength="120" aria-label="Nuovo nome del file" autocomplete="off">
+    ${ext?`<span class="jdb-rename-ext">${escapeHtml(ext)}</span>`:""}
+    <button type="button" class="btn btn-primary btn-sm">Salva</button>
+    <button type="button" class="btn btn-outline btn-sm">Annulla</button>`;
+  const input=form.querySelector("input");
+  const [saveBtn,cancelBtn]=form.querySelectorAll("button");
+  input.value=stem;
+
+  const close=()=>{ form.remove(); nameEl.style.display=""; };
+  const save=async()=>{
+    if(saveBtn.disabled) return;
+    const typed=input.value.normalize("NFC").trim();
+    if(!typed){ showToast("Scrivi il nuovo nome del file"); input.focus(); return; }
+    if(typed===stem){ close(); return; }
+    /* se l'estensione è stata riscritta a mano, non la raddoppio */
+    const clean=ext && typed.length>ext.length && typed.toLowerCase().endsWith(ext.toLowerCase()) ? typed.slice(0,-ext.length) : typed;
+    const newName=dropboxSafePathPart(clean)+ext;
+    if(newName===oldName){ close(); return; }
+    input.disabled=saveBtn.disabled=cancelBtn.disabled=true;
+    saveBtn.textContent="Salvo…";
+    const ok=await jobDropboxRename(orderId,decodeURIComponent(refEnc),btn.dataset.path||"",oldName,newName);
+    if(!ok){
+      input.disabled=saveBtn.disabled=cancelBtn.disabled=false;
+      saveBtn.textContent="Salva";
+      input.focus();
+    }
+  };
+  saveBtn.onclick=save;
+  cancelBtn.onclick=close;
+  input.addEventListener("keydown",e=>{
+    if(e.key==="Enter"){ e.preventDefault(); e.stopPropagation(); save(); }
+    else if(e.key==="Escape"){ e.preventDefault(); e.stopPropagation(); close(); }
+  });
+
+  nameEl.style.display="none";
+  nameEl.after(form);
+  input.focus();
+  input.select();
+}
+async function jobDropboxRename(orderId,fileRef,filePath,oldName,newName){
+  const o=findItem("orders",orderId);
+  if(!o) return false;
+  /* un nome che inizia con il numero di un altro ordine farebbe sparire il file da questa scheda */
+  if(!jobDropboxFileBelongs(o,newName)){
+    showToast("Il nome inizia con il numero di un altro ordine: scegline uno diverso");
+    return false;
+  }
+  const dir=filePath.includes("/") ? filePath.slice(0,filePath.lastIndexOf("/")) : `${jobDropboxBasePath(o)}/${jobDropboxCurrentFolder(orderId)}`;
+  const move=(from,to)=>dropboxApi("files/move_v2",{from_path:from,to_path:to,autorename:false});
+  try{
+    if(newName.toLowerCase()===oldName.toLowerCase()){
+      /* Dropbox non cambia le sole maiuscole/minuscole: passo da un nome provvisorio */
+      const tmp=`${dir}/${Date.now()} ${newName}`;
+      await move(fileRef,tmp);
+      try{ await move(tmp,`${dir}/${newName}`); }
+      catch(e){
+        try{ await move(tmp,`${dir}/${oldName}`); }catch(e2){ console.warn("Ripristino nome non riuscito",e2); }
+        throw e;
+      }
+    }else{
+      await move(fileRef,`${dir}/${newName}`);
+    }
+    showToast("File rinominato");
+    jobDropboxRefresh(orderId);
+    return true;
+  }catch(err){
+    console.error("Dropbox rinomina",err);
+    const msg=String(err?.message||"");
+    showToast(/conflict/i.test(msg) ? "Esiste già un file con questo nome in questa cartella"
+      : /not_found/i.test(msg) ? "File non trovato: premi Aggiorna e riprova"
+      : "Non riesco a rinominare il file: "+(msg||"errore Dropbox"));
+    return false;
+  }
+}
 async function jobDropboxDelete(orderId,pathEnc,nameEnc){
   const name=decodeURIComponent(nameEnc);
   /* conferma semplice del browser: la scheda di lavoro resta aperta */
@@ -21252,8 +21358,8 @@ async function completedSheetLoadDropboxFiles(orderId){
         ${group.files.length ? group.files.map(file=>{
           const path=file.path_lower||file.path_display||"";
           const fileRef=file.id||path;
-          const encodedPath=encodeURIComponent(fileRef);
-          const encodedName=encodeURIComponent(file.name||"file");
+          const encodedPath=dropboxEncAttr(fileRef);
+          const encodedName=dropboxEncAttr(file.name||"file");
           return `
             <div class="completed-sheet-db-file">
               <div style="min-width:0;">
