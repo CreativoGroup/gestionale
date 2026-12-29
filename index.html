@@ -5077,7 +5077,36 @@ function ricAggiornaSim(){
   const r = ricSimulaNuovo(ricSimFelpe);
   el.innerHTML = r.fine ? `pronto indicativamente <b style="color:var(--accent);">${ricDataBreve(r.fineMargine||r.fine)}</b> <span style="color:var(--muted);font-size:13px;">(${fmtRicMin(r.rimanente)} di macchina)</span>` : "—";
 }
+/* Semaforo del materiale sul numero di felpe: usa le righe "Prodotto / Magazzino" della scheda di lavoro.
+   Rosso = non c'è ancora niente ed è da ordinare · Giallo = ne manca una parte (o è già ordinato ma non arrivato)
+   Verde = ci sono tutte · Grigio = nella scheda non è stato inserito nessun prodotto, quindi non si può sapere. */
+function ricSemaforo(l){
+  const reparto = ricIsReparto(l);
+  if(l.stato==="Finito") return {stato:"", bg:reparto?"var(--teal)":"#6B4FD8", fg:"#fff", testo:"", colTesto:""};
+  const o = l.orderId ? findItem("orders", l.orderId) : null;
+  const complete = ((o&&o.magazzino)||[]).filter(m=>m && m.codice && m.colore && m.taglia);
+  const felpe = complete.filter(m=>ricRigaFelpa({prodotto:m.nome||catalogNameForCode(m.codice), descrizione:m.codice}));
+  const righe = felpe.length ? felpe : complete;
+  if(!righe.length) return {stato:"grigio", bg:"#8A93A0", fg:"#fff", testo:"Materiale non inserito nella scheda", colTesto:"var(--muted)"};
+  let presenti=0, daOrdinare=0, inArrivo=0;
+  righe.forEach(m=>{
+    const manca = Math.max(0, Number(m.daOrdinareQty)||0), riservati = Math.max(0, Number(m._reservedQty)||0);
+    presenti += manca>0 ? riservati : Math.max(Number(m.quantitaRichiesta)||0, Number(m.quantita)||0, riservati);
+    if(m.inCarrello) inArrivo += manca; else daOrdinare += manca;
+  });
+  /* felpe dell'ordine che non compaiono ancora tra i prodotti della scheda: anche queste mancano */
+  daOrdinare += Math.max(0, ricFelpe(l) - presenti - daOrdinare - inArrivo);
+  if(!daOrdinare && !inArrivo) return {stato:"verde", bg:"var(--ok)", fg:"#fff", testo:reparto?"Tutte presenti":"Tutto presente", colTesto:"var(--ok)"};
+  const parti = [];
+  if(presenti) parti.push(`${presenti} present${presenti===1?"e":"i"}`);
+  if(daOrdinare) parti.push(`${daOrdinare} da ordinare`);
+  if(inArrivo) parti.push(`${inArrivo} in arrivo (già in ordine)`);
+  const testo = parti.join(" · ");
+  if(!presenti && daOrdinare) return {stato:"rosso", bg:"var(--danger)", fg:"#fff", testo, colTesto:"var(--danger)"};
+  return {stato:"giallo", bg:"#F5C518", fg:"#1C2430", testo, colTesto:"#8A6500"};
+}
 function ricCardHtml(l){
+  const sem = ricSemaforo(l);
   const t = ricTotali(l);
   const o = l.orderId ? findItem("orders", l.orderId) : null;
   const running = (l.ricami||[]).filter(ricInCorso);
@@ -5091,8 +5120,9 @@ function ricCardHtml(l){
       <span class="badge" style="color:${statoCol};border-color:${statoCol};white-space:nowrap;">${running.length?"● In macchina":escapeHtml(l.stato||"Da fare")}</span>
     </div>
     <div style="display:flex;align-items:center;gap:10px;margin:8px 0 10px;flex-wrap:wrap;">
-      <span style="display:inline-flex;align-items:baseline;gap:5px;padding:4px 12px;border-radius:10px;background:${reparto?"var(--teal)":"#6B4FD8"};color:#fff;line-height:1.1;"><b style="font-size:24px;font-weight:800;">${ricFelpe(l)}</b><span style="font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.03em;">${reparto?"felpe":"pezzi"}</span></span>
+      <span title="${escapeHtml(sem.testo)}" style="display:inline-flex;align-items:baseline;gap:5px;padding:4px 12px;border-radius:10px;background:${sem.bg};color:${sem.fg};line-height:1.1;"><b style="font-size:24px;font-weight:800;">${ricFelpe(l)}</b><span style="font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.03em;">${reparto?"felpe":"pezzi"}</span></span>
       <span style="font-size:12.5px;color:var(--muted);">${t.tot} ricam${t.tot===1?"o":"i"}${l.operatore?` · ${escapeHtml(l.operatore)}`:""}${o&&o.dataConsegna?` · consegna ${fmtDate(o.dataConsegna)}`:""}</span>
+      ${sem.testo?`<span style="flex-basis:100%;font-size:12px;font-weight:600;color:${sem.colTesto};">${escapeHtml(sem.testo)}</span>`:""}
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;font-size:12.5px;">
       <div><div style="color:var(--muted);">Previsto</div><b>${fmtRicMin(t.previsto)}</b></div>
@@ -20613,7 +20643,7 @@ if("serviceWorker" in navigator){
 
 window.addEventListener("error",e=>{ try{ showToast("Errore: "+(e.message||"sconosciuto")); }catch(_){} });
 /* Etichetta versione (in basso a sinistra, piccola) per capire quale versione è aperta */
-(function(){ const d=document.createElement("div"); d.textContent="v. 16/12 17:40"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
+(function(){ const d=document.createElement("div"); d.textContent="v. 29/12 10:00"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
 
 /* Avviso "nuova versione disponibile": compare solo se la versione online cambia davvero (2 controlli di fila uguali) */
 (function(){
