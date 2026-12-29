@@ -5521,6 +5521,7 @@ function openAppuntoForm(id){
     <div class="nota-form">
       <div class="field full"><label>Descrizione *</label>
         <textarea id="appunto-testo" rows="4" placeholder="Es. Chiamare Mario Ribalta · ordinare materiale da Euroma…">${escapeHtml(ex?ex.testo||"":"")}</textarea></div>
+      ${notePerField(ex)}
     </div>
     <div class="form-actions" style="margin-top:18px;">
       <button class="btn btn-primary" id="appunto-save" onclick="saveAppunto('${ex?ex.id:""}')">Salva appunto</button>
@@ -5537,26 +5538,27 @@ async function saveAppunto(id){
   const prev = id ? findItem("noteComunicazioni", id) : null;
   if(prev){
     const upd = Object.assign({}, prev, {testo});
+    if(DB_EXTRA.noteComunicazioni) upd.extra = Object.assign({}, prev.extra||{}, {per:notePerLeggi()});
     const saved0 = await upsertOneReturning("noteComunicazioni", upd);
     if(!saved0){ if(btn){ btn.disabled=false; btn.textContent="Salva appunto"; } return; }
     const k = state.noteComunicazioni.findIndex(x=>x.id===saved0.id);
     if(k>=0) state.noteComunicazioni[k]=saved0;
     closeModal();
-    if(currentView==="note") renderNote();
+    if(currentView==="note" || currentView==="dashboard") renderCurrentView();
     showToast("Appunto aggiornato");
     return;
   }
   const note={id:uid(), tipo:"Comunicazione", fatto:false, creatoIl:new Date().toISOString(), fattoIl:"", nomePersona:"Appunto", testo};
   const nomeUtente=String(currentUser?.nome||"").trim();
-  const noto=NOTE_OPERATORS.find(o=>o.toLowerCase()===nomeUtente.toLowerCase());
+  const noto=operatoreUtente();
   note.operatore=noto||nomeUtente||String(currentUser?.email||"").split("@")[0]||"Gestionale";
-  if(DB_EXTRA.noteComunicazioni) note.extra={clientId:"", telefono:"", email:"", fonte:"appunto"};
+  if(DB_EXTRA.noteComunicazioni) note.extra={clientId:"", telefono:"", email:"", fonte:"appunto", per:notePerLeggi()};
   const saved=await upsertOneReturning("noteComunicazioni", note);
   if(!saved){ if(btn){ btn.disabled=false; btn.textContent="Salva appunto"; } return; }
   const i=state.noteComunicazioni.findIndex(x=>x.id===saved.id);
   if(i>=0) state.noteComunicazioni[i]=saved; else state.noteComunicazioni.push(saved);
   closeModal();
-  if(currentView==="note") renderNote();
+  if(currentView==="note" || currentView==="dashboard") renderCurrentView();
   showToast("Appunto salvato");
 }
 function navNuovoOrdine(){
@@ -8812,7 +8814,7 @@ function noteRowHTML(n){
   if(noteIsAppunto(n)){
     const t=String(n.testo||"");
     return `<div class="nota-row nota-appunto" title="${escapeHtml(noteDateLabel(n.creatoIl))}${n.operatore?` · ${escapeHtml(n.operatore)}`:""}">
-      <div class="nota-c-text"><div class="nota-body">${escapeHtml(t)}</div></div>
+      <div class="nota-c-text"><div class="nota-body">${escapeHtml(t)}</div>${notePerBadge(n)}</div>
       <div class="nota-c-actions">
         <button class="btn btn-primary btn-sm" title="Fatto: elimina l'appunto" onclick="markNotaFatta('${n.id}')">FATTO</button>
         <button class="btn btn-ghost btn-sm" title="Modifica" aria-label="Modifica" onclick="openAppuntoForm('${n.id}')">✎</button>
@@ -8829,7 +8831,7 @@ function noteRowHTML(n){
     mail ? `<a href="mailto:${escapeHtml(splitEmails(mail)[0]||mail)}">✉ ${escapeHtml(mail)}</a>` : ""
   ].filter(Boolean).join("");
   return `<div class="nota-row">
-    <div class="nota-c-name"><strong>${escapeHtml(nome)}</strong>${noteFonteIcon(n)}<div class="nota-foot">${escapeHtml(noteDateLabel(n.creatoIl))}${n.operatore ? ` · ${escapeHtml(n.operatore)}` : ""}</div></div>
+    <div class="nota-c-name"><strong>${escapeHtml(nome)}</strong>${noteFonteIcon(n)}<div class="nota-foot">${escapeHtml(noteDateLabel(n.creatoIl))}${n.operatore ? ` · ${escapeHtml(n.operatore)}` : ""}</div>${notePerBadge(n)}</div>
     <div class="nota-c-contact">${contatti || `<span class="nota-foot">—</span>`}</div>
     <div class="nota-c-text">${(()=>{
       const t = String(n.testo || "");
@@ -8994,6 +8996,7 @@ function openNoteForm(id,prefill){
         <input id="nota-f-email" type="email" inputmode="email" placeholder="nome@esempio.it" value="${escapeHtml(mail||'')}"></div>
       <div class="field full"><label>Descrizione *</label>
         <textarea id="nota-f-testo" placeholder="Cosa c'è da fare / cosa ha chiesto…">${escapeHtml(n ? (n.testo||'') : (pf.testo||''))}</textarea></div>
+      ${notePerField(n)}
       <div class="field full"><label>Allegato <span style="font-weight:500;color:var(--muted);">(facoltativo)</span></label>
         ${all ? `<div style="margin-bottom:6px;font-size:14px;">📎 ${escapeHtml(all.name||"Allegato")} · <label style="font-weight:500;"><input type="checkbox" id="nota-f-rmfile"> togli allegato</label></div>` : ""}
         <input id="nota-f-file" type="file"></div>
@@ -9069,11 +9072,11 @@ async function saveNoteForm(id){
   // Il database richiede sempre un operatore: se la nota è nuova usiamo chi l'ha inserita.
   if(!prev || !String(prev.operatore||"").trim()){
     const nomeUtente = String(currentUser?.nome || "").trim();
-    const noto = NOTE_OPERATORS.find(o => o.toLowerCase() === nomeUtente.toLowerCase());
+    const noto = operatoreUtente();
     note.operatore = noto || nomeUtente || String(currentUser?.email || "").split("@")[0] || "Gestionale";
   }
   if(ex){
-    const extra = Object.assign({}, (prev && prev.extra) || {}, {clientId:String(document.getElementById("nota-f-client")?.value||""), telefono, email});
+    const extra = Object.assign({}, (prev && prev.extra) || {}, {clientId:String(document.getElementById("nota-f-client")?.value||""), telefono, email, per:notePerLeggi()});
     if(allegato) extra.allegato = allegato; else delete extra.allegato;
     const fonteNuova = String(document.getElementById("nota-f-fonte")?.value || "");
     if(fonteNuova && !extra.fonte) extra.fonte = fonteNuova;
@@ -9310,7 +9313,198 @@ async function segnaFatturatoDaCompletati(orderId){
   renderCurrentView();
   showToast("Ordine segnato come FATTURATO");
 }
+/* ============ DASHBOARD PERSONALE ============
+   Chi entra con il proprio accesso viene riconosciuto dal nome nel profilo oppure dall'email (es. mattia@...).
+   Vede per prima cosa i suoi lavori, le comunicazioni per lui e le mail con la sua etichetta Gmail. */
+function trovaOperatore(testo){
+  const parole = String(testo||"").toLowerCase().split(/[^a-zà-ÿ]+/).filter(Boolean);
+  return WORKERS.find(w=>parole.includes(w.toLowerCase())) || "";
+}
+function operatoreUtente(){
+  if(!currentUser) return "";
+  return trovaOperatore(currentUser.nome) || trovaOperatore(String(currentUser.email||"").split("@")[0]);
+}
+function dashScelte(){
+  if(currentUser && currentUser.role==="admin") return WORKERS;
+  const io = operatoreUtente();
+  return io ? [io] : [];
+}
+function dashModoKey(){ return `dashModo:${currentUser?.id||""}`; }
+function dashModo(){
+  let m = "";
+  try{ m = localStorage.getItem(dashModoKey())||""; }catch(e){}
+  if(m==="tutto" || dashScelte().includes(m)) return m;
+  return operatoreUtente() || "tutto";
+}
+function setDashModo(m){
+  try{ localStorage.setItem(dashModoKey(), m); }catch(e){}
+  renderDashboard();
+}
+function dashModoBar(){
+  const scelte = dashScelte();
+  if(!scelte.length) return "";
+  ensureNoteStyles();
+  const io = operatoreUtente(), modo = dashModo();
+  const chip = (id,label)=>`<button class="note-chip ${modo===id?"active":""}" onclick="setDashModo('${id}')">${label}</button>`;
+  const ordinati = io ? [io, ...scelte.filter(w=>w!==io)] : scelte;
+  const persone = ordinati.map(w=>chip(w, w===io ? "Le mie cose" : w)).join("");
+  return `<div class="dash-modo" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;">${io ? persone+chip("tutto","Tutto lo studio") : chip("tutto","Tutto lo studio")+persone}</div>`;
+}
+
+/* ---- Comunicazioni indirizzate a una o più persone (extra.per della nota) ---- */
+function notePer(n){ const p = n && n.extra && n.extra.per; return Array.isArray(p) ? p : []; }
+function notePerField(n){
+  if(!DB_EXTRA.noteComunicazioni) return "";
+  const per = notePer(n);
+  return `<div class="field full"><label>Per chi <span style="font-weight:500;color:var(--muted);">(facoltativo: compare nella sua dashboard)</span></label>
+    <div style="display:flex;gap:8px 16px;flex-wrap:wrap;">${["Tutti",...WORKERS].map(w=>`<label style="display:inline-flex;align-items:center;gap:6px;font-weight:600;cursor:pointer;"><input type="checkbox" class="nota-per" style="width:auto;" value="${w}" ${per.includes(w)?"checked":""}> ${w}</label>`).join("")}</div></div>`;
+}
+function notePerLeggi(){ return [...document.querySelectorAll("#modalBody .nota-per:checked")].map(x=>x.value); }
+function notePerBadge(n){ const p = notePer(n); return p.length ? `<div class="nota-foot" style="margin-top:3px;font-weight:700;">Per ${escapeHtml(p.join(", "))}</div>` : ""; }
+/* Se è per più persone ognuno la segna come letta per sé: non deve sparire agli altri. */
+function notePerPiuPersone(n){ const p = notePer(n); return p.length>1 || p.includes("Tutti"); }
+function notePerOperatore(op){
+  return (state.noteComunicazioni||[]).filter(n=>{
+    if(n.fatto) return false;
+    const per = notePer(n);
+    if(per.includes(op) || per.includes("Tutti")) return !notePerPiuPersone(n) || !sharedReadAt("nota-letta",`${op}|${n.id}`);
+    return !per.length && noteIsAppunto(n) && n.operatore===op;
+  }).sort((a,b)=>String(b.creatoIl||"").localeCompare(String(a.creatoIl||"")));
+}
+function segnaNotaLetta(id,op){
+  sharedMarkRead("nota-letta",`${op}|${id}`,new Date().toISOString());
+  renderCurrentView();
+}
+
+/* ---- Mail con l'etichetta Gmail uguale al nome dell'operatore ---- */
+let dashMail = {messaggi:[], nomi:{}, letteAlle:0, carico:false, errore:""};
+async function caricaDashMail(){
+  if(dashMail.carico || Date.now()-dashMail.letteAlle<5*60*1000) return;
+  dashMail.carico = true;
+  try{
+    const {data:sd} = await sb.auth.getSession();
+    const token = sd?.session?.access_token;
+    if(!token) throw new Error("Sessione non disponibile");
+    const r = await fetch(`${SUPABASE_URL}/functions/v1/gmail-list`,{method:"POST",headers:{"Authorization":`Bearer ${token}`,"apikey":SUPABASE_KEY,"Content-Type":"application/json"},body:"{}"});
+    const j = await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(j.error||j.message||`Errore HTTP ${r.status}`);
+    dashMail.messaggi = Array.isArray(j.messages) ? j.messages : [];
+    dashMail.nomi = (j.labelNames && typeof j.labelNames==="object") ? j.labelNames : {};
+    dashMail.errore = "";
+  }catch(e){
+    console.error("Mail della dashboard", e);
+    dashMail.errore = e?.message || "Errore";
+  }finally{
+    dashMail.carico = false;
+    dashMail.letteAlle = Date.now();
+  }
+  if(currentView==="dashboard" && dashModo()!=="tutto") requestSafeCurrentViewRender();
+}
+function mailEtichette(m){
+  return (Array.isArray(m?.labels) ? m.labels : []).map(l=>String(dashMail.nomi[l]||l).split("/").pop().trim().toLowerCase());
+}
+function mailTime(m){ return Date.parse(m?.date||"")||0; }
+/* Una riga per conversazione, con l'ultimo messaggio. Se dopo FATTO arriva una risposta, la conversazione ricompare. */
+function mailPerOperatore(op){
+  const conv = new Map();
+  dashMail.messaggi.forEach(m=>{ const k=m.threadId||m.id; if(!conv.has(k)) conv.set(k,[]); conv.get(k).push(m); });
+  const out = [];
+  conv.forEach((lista,k)=>{
+    if(!lista.some(m=>mailEtichette(m).includes(op.toLowerCase()))) return;
+    const ricevute = lista.filter(m=>!mailHasLabel(m,"SENT"));
+    const ultima = (ricevute.length?ricevute:lista).reduce((a,b)=>mailTime(b)>mailTime(a)?b:a);
+    const fatto = sharedReadAt("mail-op",`${op}|${k}`);
+    if(fatto && fatto>=mailTime(ultima)) return;
+    out.push({k, m:ultima});
+  });
+  return out.sort((a,b)=>mailTime(b.m)-mailTime(a.m));
+}
+/* Le etichette create a mano arrivano da Gmail come "Label_123": senza i nomi non si può sapere di chi sono. */
+function mailEtichetteSenzaNome(){
+  return dashMail.messaggi.some(m=>(m.labels||[]).some(l=>/^Label_/.test(l) && !dashMail.nomi[l]));
+}
+function mailOperatoreFatta(k,op){
+  sharedMarkRead("mail-op",`${op}|${k}`,new Date().toISOString());
+  renderCurrentView();
+  showToast("Mail tolta dalla dashboard");
+}
+function apriMailDashboard(id){ goTo("posta"); setTimeout(()=>openGmailMessage(id),250); }
+
+function renderDashPersonale(op){
+  ensureNoteStyles();
+  caricaDashMail();
+  const oggi = today();
+  const mio = op===operatoreUtente();
+  const miei = state.orders.filter(o=>orderWorkersList(o).includes(op));
+  const aperti = miei.filter(o=>o.stato!=="Completato" && o.stato!=="Consegnato")
+    .sort((a,b)=>String(a.dataConsegna||"9999").localeCompare(String(b.dataConsegna||"9999")));
+  const pronti = sortOrdersByInsertionDesc(miei.filter(o=>o.stato==="Completato"));
+  const ritardo = aperti.filter(o=>o.dataConsegna && o.dataConsegna<oggi);
+  const perOggi = aperti.filter(o=>o.dataConsegna===oggi);
+  const prossimi = aperti.filter(o=>!o.dataConsegna || o.dataConsegna>oggi);
+  const note = notePerOperatore(op), mail = mailPerOperatore(op);
+  const appuntamenti = (state.appuntamenti||[]).filter(a=>a.data>=oggi).sort((a,b)=>(a.data+a.ora).localeCompare(b.data+b.ora)).slice(0,5);
+
+  const rigaLavoro = o => {
+    const altri = orderWorkersList(o).filter(w=>w!==op);
+    const testo = String(o.descrizione||"").replace(/\s+/g," ").trim().slice(0,110);
+    return `<div class="list-row" onclick="openJobCard('${o.id}')">
+      <div style="min-width:0;"><div class="lr-main">${o.importante?"★ ":""}${escapeHtml(clientName(o.clientId))}${o.numero?` <span class="lr-sub">#${escapeHtml(String(o.numero))}</span>`:""}</div>
+        <div class="lr-sub">${escapeHtml(orderCategorieLabel(o))}${altri.length?` · con ${escapeHtml(altri.join(", "))}`:""}</div>
+        ${testo?`<div class="lr-sub">${escapeHtml(testo)}</div>`:""}</div>
+      <div style="text-align:right;flex-shrink:0;"><span class="pill ${STATUS_CLASS[o.stato]||""}">${statusDot(o.stato)}${escapeHtml(o.stato||"")}</span>
+        <div class="lr-sub" style="margin-top:5px;">${o.dataConsegna?fmtDate(o.dataConsegna):"senza data"}</div></div>
+    </div>`;
+  };
+  const gruppo = (titolo,lista,colore) => lista.length ? `<p class="nota-foot" style="margin:12px 0 6px;font-weight:800;text-transform:uppercase;${colore?`color:${colore};`:""}">${titolo} · ${lista.length}</p>${lista.map(rigaLavoro).join("")}` : "";
+  const rigaNota = n => {
+    const tutti = notePerPiuPersone(n);
+    return `<div class="nota-row nota-appunto"><div class="nota-c-text"><div class="nota-body">${noteIsAppunto(n)?"":`<strong>${escapeHtml(n.nomePersona||"")}</strong> · `}${escapeHtml(n.testo||"")}</div><div class="nota-foot">${n.operatore?`da ${escapeHtml(n.operatore)} · `:""}${escapeHtml(noteDateLabel(n.creatoIl))}${tutti?` · per ${escapeHtml(notePer(n).join(", "))}`:""}</div></div>
+      <div class="nota-c-actions">${tutti
+        ? `<button class="btn btn-outline btn-sm" onclick="segnaNotaLetta('${n.id}','${op}')">LETTO</button>`
+        : `<button class="btn btn-primary btn-sm" title="Fatto: elimina la comunicazione" onclick="markNotaFatta('${n.id}')">FATTO</button>`}
+        <button class="btn btn-ghost btn-sm" title="Modifica" aria-label="Modifica" onclick="${noteIsAppunto(n)?"openAppuntoForm":"openNoteForm"}('${n.id}')">✎</button></div></div>`;
+  };
+  const rigaMail = ({k,m}) => `<div class="nota-row nota-appunto" style="background:#fff;box-shadow:inset 3px 0 0 var(--accent);"><div class="nota-c-text" style="min-width:0;"><div class="nota-body"><strong>${escapeHtml(mailDisplayName(m.from))}</strong> · ${escapeHtml(m.subject||"(Senza oggetto)")}</div><div class="nota-foot">${escapeHtml(formatMailDate(m.date))} · ${escapeHtml(String(m.snippet||"").slice(0,120))}</div></div>
+      <div class="nota-c-actions"><button class="btn btn-primary btn-sm" onclick="apriMailDashboard('${escapeHtml(m.id)}')">APRI</button><button class="btn btn-outline btn-sm" onclick="mailOperatoreFatta('${escapeHtml(k)}','${op}')">FATTO</button></div></div>`;
+  const mailVuota = dashMail.errore ? "Non riesco a leggere la posta in questo momento."
+    : !dashMail.letteAlle ? "Sto leggendo la posta…"
+    : mailEtichetteSenzaNome() ? "Il collegamento con le etichette di Gmail non è ancora attivo."
+    : `Nessuna mail con l'etichetta ${escapeHtml(op.toUpperCase())}.`;
+  const stat = (t,v,c) => `<div class="card stat"><p class="stat-label">${t}</p><p class="stat-value" style="${v&&c?`color:${c}`:""}">${v}</p></div>`;
+
+  document.getElementById("view-dashboard").innerHTML = `
+    ${dashModoBar()}
+    <h2 style="margin:0 0 14px;">${mio?`Ciao ${escapeHtml(op)}`:`Dashboard di ${escapeHtml(op)}`}</h2>
+    <div class="grid grid-auto" style="margin-bottom:18px;">
+      ${stat("Lavori aperti",aperti.length)}${stat("In ritardo",ritardo.length,"var(--danger)")}${stat("Da consegnare oggi",perOggi.length,"var(--accent)")}${stat("Comunicazioni",note.length,"var(--teal)")}${stat("Mail",mail.length,"var(--teal)")}
+    </div>
+    <div class="grid grid-2">
+      <div class="card">
+        <h3 style="margin-top:0;">${mio?"I miei lavori":"Lavori"}</h3>
+        ${gruppo("In ritardo",ritardo,"var(--danger)")}${gruppo("Oggi",perOggi,"var(--accent)")}${gruppo("Prossimi",prossimi)}
+        ${aperti.length?"":`<p class="empty">Nessun lavoro aperto.</p>`}
+        ${gruppo("Pronti, da consegnare",pronti,"var(--ok)")}
+      </div>
+      <div style="display:flex;flex-direction:column;gap:16px;min-width:0;align-self:start;">
+        <div class="card">
+          <div class="section-header" style="margin-bottom:10px;"><h3 style="margin:0;">Comunicazioni</h3><button class="btn btn-outline btn-sm" onclick="openAppuntoForm()">+ Scrivi</button></div>
+          ${note.length?`<div class="nota-list">${note.map(rigaNota).join("")}</div>`:`<p class="empty">Nessuna comunicazione.</p>`}
+        </div>
+        <div class="card">
+          <h3 style="margin-top:0;">✉ Mail</h3>
+          ${mail.length?`<div class="nota-list">${mail.map(rigaMail).join("")}</div>`:`<p class="empty">${mailVuota}</p>`}
+        </div>
+        <div class="card">
+          <h3 style="margin-top:0;">Appuntamenti dello studio</h3>
+          ${appuntamenti.length?appuntamenti.map(a=>`<div class="list-row" style="cursor:default;"><div style="min-width:0;"><div class="lr-main">${escapeHtml(a.titolo||"")}</div><div class="lr-sub">${escapeHtml(a.luogo||"")}</div></div><div style="text-align:right;flex-shrink:0;"><div class="lr-main">${fmtDate(a.data)}</div><div class="lr-sub">${escapeHtml(a.ora||"")}</div></div></div>`).join(""):`<p class="empty">Nessun appuntamento in programma.</p>`}
+        </div>
+      </div>
+    </div>`;
+}
 function renderDashboard(){
+  const modo = dashModo();
+  if(modo!=="tutto"){ renderDashPersonale(modo); return; }
   const activeOrders = state.orders.filter(o=>o.stato!=="Consegnato");
   const ordiniInLavorazione = state.orders.filter(o=>o.stato!=="Consegnato" && o.stato!=="Completato");
   const creditiApertiDash = creditiApertiRaggruppati();
@@ -9345,6 +9539,7 @@ function renderDashboard(){
   const leadRecenti = [...leadDaConfermare].sort((a,b)=>String(b.creatoIl||"").localeCompare(String(a.creatoIl||""))).slice(0,5);
 
   document.getElementById("view-dashboard").innerHTML = `
+    ${dashModoBar()}
     <div class="grid grid-auto" style="margin-bottom:18px;">
       <div class="card stat clickable" onclick="openDashboardList('attivi')"><p class="stat-label">Ordini attivi</p><p class="stat-value">${ordiniInLavorazione.length}</p><p class="stat-sub">su ${state.orders.length} totali</p></div>
       <div class="card stat clickable" onclick="openDashboardList('fatturare')"><p class="stat-label">Schede da fatturare</p><p class="stat-value" style="${daFatturare.length?'color:var(--accent)':''}">${daFatturare.length}</p><p class="stat-sub">contrassegnate "da fatturare"</p></div>
@@ -20691,7 +20886,7 @@ if("serviceWorker" in navigator){
 
 window.addEventListener("error",e=>{ try{ showToast("Errore: "+(e.message||"sconosciuto")); }catch(_){} });
 /* Etichetta versione (in basso a sinistra, piccola) per capire quale versione è aperta */
-(function(){ const d=document.createElement("div"); d.textContent="v. 29/12 10:04"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
+(function(){ const d=document.createElement("div"); d.textContent="v. 29/12 10:30"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
 
 /* Avviso "nuova versione disponibile": compare solo se la versione online cambia davvero (2 controlli di fila uguali) */
 (function(){
