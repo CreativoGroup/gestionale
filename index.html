@@ -3099,7 +3099,7 @@
       <small style="font-size:15px;color:var(--text);font-weight:600;">Gestionale — Grafica &amp; Stampa</small>
     </div>
     <h2 style="margin:0 0 16px;font-size:20px;">Accedi</h2>
-    <div class="field" style="margin-bottom:12px;"><label>Email</label><input id="login-email" type="email" autocomplete="username"></div>
+    <div class="field" style="margin-bottom:12px;"><label>Nome o email</label><input id="login-email" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username"></div>
     <div class="field" style="margin-bottom:16px;"><label>Password</label><input id="login-password" type="password" autocomplete="current-password" onkeydown="if(event.key==='Enter') doSignIn()"></div>
     <p id="login-error" style="color:var(--danger);font-size:13px;display:none;margin:0 0 12px;"></p>
     <button class="btn btn-primary" style="width:100%;justify-content:center;" onclick="doSignIn()">Accedi</button>
@@ -3149,6 +3149,7 @@
     <section class="view" id="view-spese"></section>
     <section class="view" id="view-costiFissi"></section>
     <section class="view" id="view-domini"></section>
+    <section class="view" id="view-accessi"></section>
     <section class="view" id="view-prezzario"></section>
     <section class="view" id="view-entrate"></section>
     <section class="view" id="view-entrateUscite"></section>
@@ -5506,7 +5507,8 @@ const NAV = [
   {id:"entrate", label:"Entrate", icon:"+", subtitle:"Altre entrate non legate a un ordine", adminOnly:true, group:"Amministrazione", hidden:true},
   {id:"spese", label:"Spese", icon:"−", subtitle:"Uscite e costi sostenuti", adminOnly:true, group:"Amministrazione", hidden:true},
   {id:"costiFissi", label:"Costi fissi", icon:"▦", subtitle:"F24, bollette, abbonamenti e costi ricorrenti", adminOnly:true, group:"Amministrazione"},
-  {id:"domini", label:"Rinnovi domini", icon:"🌐", subtitle:"Domini e hosting SiteGround da rinnovare e rifatturare ai clienti", adminOnly:true, group:"Amministrazione"}
+  {id:"domini", label:"Rinnovi domini", icon:"🌐", subtitle:"Domini e hosting SiteGround da rinnovare e rifatturare ai clienti", adminOnly:true, group:"Amministrazione"},
+  {id:"accessi", label:"Accessi", icon:"⚿", subtitle:"Chi può entrare nel gestionale", adminOnly:true, group:"Amministrazione"}
 ];
 function visibleNav(){ return NAV.filter(n => !n.hidden).filter(n => !n.adminOnly || (currentUser && currentUser.role==="admin")); }
 function navBadgeHTML(n){
@@ -5995,7 +5997,7 @@ function renderTopbarActions(){
 function renderCurrentView(){
   ({dashboard:renderDashboard, note:renderNote, clienti:renderClienti,
     ordini:renderOrdini, flusso:renderFlusso,
-    magazzino:renderMagazzino, ricami:renderRicami, lavoriCompletati:renderLavoriCompletati, dropbox:renderDropbox, incassi:renderIncassi, spese:renderSpese, costiFissi:renderCostiFissi, domini:renderDomini, prezzario:renderPrezzario, entrate:renderEntrate, entrateUscite:renderEntrateUscite,
+    magazzino:renderMagazzino, ricami:renderRicami, lavoriCompletati:renderLavoriCompletati, dropbox:renderDropbox, incassi:renderIncassi, spese:renderSpese, costiFissi:renderCostiFissi, domini:renderDomini, accessi:renderAccessi, prezzario:renderPrezzario, entrate:renderEntrate, entrateUscite:renderEntrateUscite,
     posta:renderPosta, whatsapp:renderWhatsapp, instagram:renderInstagram, leads:renderLeads, leadOrdine:renderLeadOrdine})[currentView]();
 }
 let clientFormOpen = false;
@@ -9324,6 +9326,80 @@ async function segnaFatturatoDaCompletati(orderId){
   renderCurrentView();
   showToast("Ordine segnato come FATTURATO");
 }
+/* ============ ACCESSI ============
+   Le password passano solo dalla funzione "gestione-accessi" su Supabase, che accetta richieste solo dall'accesso principale. */
+let accessi = {lista:null, errore:"", carico:false};
+async function chiamaAccessi(corpo){
+  const {data:sd} = await sb.auth.getSession();
+  const r = await fetch(`${SUPABASE_URL}/functions/v1/gestione-accessi`,{method:"POST",headers:{"Authorization":`Bearer ${sd?.session?.access_token||""}`,"apikey":SUPABASE_KEY,"Content-Type":"application/json"},body:JSON.stringify(corpo)});
+  const j = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(j.error||`Errore ${r.status}`);
+  return j;
+}
+async function caricaAccessi(){
+  if(accessi.carico) return;
+  accessi.carico = true;
+  try{ accessi.lista = (await chiamaAccessi({azione:"elenco"})).accessi||[]; accessi.errore=""; }
+  catch(e){ console.error("Accessi",e); accessi.errore=e.message||"Errore"; accessi.lista=accessi.lista||[]; }
+  accessi.carico = false;
+  if(currentView==="accessi") renderAccessi();
+}
+function renderAccessi(){
+  const el = document.getElementById("view-accessi");
+  if(!vedeIncassi()){ el.innerHTML=""; return; }
+  if(!accessi.lista){ el.innerHTML=`<div class="card"><p class="empty">Caricamento…</p></div>`; caricaAccessi(); return; }
+  el.innerHTML = `
+    ${accessi.errore?`<div class="card" style="margin-bottom:16px;color:var(--danger);">Non riesco a leggere gli accessi: ${escapeHtml(accessi.errore)} <button class="btn btn-outline btn-sm" onclick="caricaAccessi()">Riprova</button></div>`:""}
+    <div class="card" style="margin-bottom:16px;">
+      <h3 style="margin-top:0;">Operatori</h3>
+      <p class="helptext">Ognuno entra scrivendo il proprio nome e la sua password. Non vede incassi, pagamenti, entrate e spese.</p>
+      ${WORKERS.map(w=>{ const a=accessi.lista.find(x=>x.operatore===w);
+        const stato = !a ? "Nessun accesso" : a.bloccato ? "Bloccato" : `Attivo${a.ultimoAccesso?` · ultimo accesso ${escapeHtml(noteDateLabel(a.ultimoAccesso))}`:" · mai entrato"}`;
+        return `<div class="list-row" style="cursor:default;flex-wrap:wrap;"><div><div class="lr-main">${w}</div><div class="lr-sub">${a?`entra con «${w.toLowerCase()}» · `:""}${stato}</div></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">${!a
+            ? `<button class="btn btn-primary btn-sm" onclick="openAccessoForm('${w}','crea')">CREA ACCESSO</button>`
+            : `<button class="btn btn-outline btn-sm" onclick="openAccessoForm('${w}','password')">Cambia password</button><button class="btn btn-ghost btn-sm" onclick="bloccaAccesso('${w}',${!a.bloccato})">${a.bloccato?"Riattiva":"Blocca"}</button>`}</div></div>`; }).join("")}
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0;">Accesso principale</h3>
+      <p class="helptext">È quello che usi adesso e vede tutto, incassi compresi. Quando tutti hanno il loro accesso, cambia questa password: gli altri dispositivi vengono scollegati.</p>
+      <button class="btn btn-outline btn-sm" onclick="openAccessoForm('','principale')">Cambia password e scollega gli altri</button>
+    </div>`;
+}
+function openAccessoForm(op, tipo){
+  const titolo = tipo==="crea" ? `Crea l'accesso di ${op}` : tipo==="password" ? `Nuova password di ${op}` : "Nuova password dell'accesso principale";
+  document.getElementById("modalBody").innerHTML = `
+    <button class="close-x" onclick="closeModal()">×</button>
+    <h2 style="margin-bottom:14px;">${titolo}</h2>
+    <div class="field"><label>Password (almeno 8 caratteri)</label><input id="acc-pw" type="password" autocomplete="new-password"></div>
+    <div class="field" style="margin-top:12px;"><label>Ripeti la password</label><input id="acc-pw2" type="password" autocomplete="new-password"></div>
+    <div class="form-actions" style="margin-top:18px;"><button class="btn btn-primary" id="acc-save" onclick="salvaAccesso('${op}','${tipo}')">Salva</button><button class="btn btn-outline" onclick="closeModal()">Annulla</button></div>`;
+  document.getElementById("modalBackdrop").classList.add("open");
+}
+async function salvaAccesso(op, tipo){
+  const pw = document.getElementById("acc-pw").value, btn = document.getElementById("acc-save");
+  if(pw.length<8){ showToast("La password deve avere almeno 8 caratteri"); return; }
+  if(pw!==document.getElementById("acc-pw2").value){ showToast("Le due password non sono uguali"); return; }
+  btn.disabled = true;
+  try{
+    if(tipo==="principale"){
+      const {error} = await sb.auth.updateUser({password:pw});
+      if(error) throw error;
+      const r = await sb.auth.signOut({scope:"others"});
+      if(r?.error) throw new Error("Password cambiata, ma gli altri dispositivi non sono stati scollegati");
+    } else await chiamaAccessi({azione:tipo, operatore:op, password:pw});
+    closeModal();
+    showToast(tipo==="crea" ? `Accesso di ${op} creato` : "Password cambiata");
+    if(tipo!=="principale") caricaAccessi();
+  }catch(e){ btn.disabled=false; showToast(e.message||"Non salvato: riprova"); }
+}
+function bloccaAccesso(op, blocca){
+  askConfirm(blocca ? `Bloccare l'accesso di ${op}? Non potrà più entrare finché non lo riattivi.` : `Riattivare l'accesso di ${op}?`, async ()=>{
+    try{ await chiamaAccessi({azione:"blocca", operatore:op, blocca}); showToast(blocca?"Accesso bloccato":"Accesso riattivato"); caricaAccessi(); }
+    catch(e){ showToast(e.message||"Non riuscito: riprova"); }
+  });
+}
+
 /* ============ DASHBOARD PERSONALE ============
    Chi entra con il proprio accesso viene riconosciuto dal nome nel profilo oppure dall'email (es. mattia@...).
    Vede per prima cosa i suoi lavori, le comunicazioni per lui e le mail con la sua etichetta Gmail. */
@@ -9396,7 +9472,7 @@ async function caricaDashMail(){
     const {data:sd} = await sb.auth.getSession();
     const token = sd?.session?.access_token;
     if(!token) throw new Error("Sessione non disponibile");
-    const r = await fetch(`${SUPABASE_URL}/functions/v1/gmail-list`,{method:"POST",headers:{"Authorization":`Bearer ${token}`,"apikey":SUPABASE_KEY,"Content-Type":"application/json"},body:"{}"});
+    const r = await fetch(`${SUPABASE_URL}/functions/v1/gmail-list`,{method:"POST",headers:{"Authorization":`Bearer ${token}`,"apikey":SUPABASE_KEY,"Content-Type":"application/json"},body:JSON.stringify({etichette:dashScelte()})});
     const j = await r.json().catch(()=>({}));
     if(!r.ok) throw new Error(j.error||j.message||`Errore HTTP ${r.status}`);
     dashMail.messaggi = Array.isArray(j.messages) ? j.messages : [];
@@ -15758,7 +15834,6 @@ async function confirmChangeOrderClient(orderId, clientId){
   let pagCambiati=false;
   (state.payments||[]).forEach(p=>{ if(p.orderId===orderId && p.clientId!==clientId){ p.clientId=clientId; pagCambiati=true; } });
   if(pagCambiati) await saveState('payments');
-  if(!vedeIncassi()){ const {error}=await sb.from('payments').update({client_id:clientId}).eq('order_id',orderId); if(error) console.error('Pagamenti: cambio cliente',error); }
   if(jobCardEditSnapshot && jobCardEditSnapshot.orderId===orderId){
     jobCardEditSnapshot.order=JSON.parse(JSON.stringify(saved));
   }
@@ -20790,8 +20865,15 @@ async function fetchUserProfile(userId, email){
   if(error || !data) return {id:userId, email, role:"staff"};
   return {id:userId, email, role:data.role||"staff", nome:data.nome};
 }
+/* Gli operatori possono entrare scrivendo solo il nome: "mattia" diventa mattia@creativogroup.it */
+const ACCESSI_DOMINIO = "creativogroup.it";
+function emailAccesso(v){
+  const t = String(v||"").trim();
+  const op = WORKERS.find(w=>w.toLowerCase()===t.toLowerCase());
+  return op ? `${op.toLowerCase()}@${ACCESSI_DOMINIO}` : t;
+}
 async function doSignIn(){
-  const email = document.getElementById("login-email").value.trim();
+  const email = emailAccesso(document.getElementById("login-email").value);
   const password = document.getElementById("login-password").value;
   const errEl = document.getElementById("login-error");
   const btn = document.querySelector("#loginScreen .btn-primary");
@@ -20914,7 +20996,7 @@ if("serviceWorker" in navigator){
 
 window.addEventListener("error",e=>{ try{ showToast("Errore: "+(e.message||"sconosciuto")); }catch(_){} });
 /* Etichetta versione (in basso a sinistra, piccola) per capire quale versione è aperta */
-(function(){ const d=document.createElement("div"); d.textContent="v. 29/12 10:45"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
+(function(){ const d=document.createElement("div"); d.textContent="v. 29/12 11:15"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
 
 /* Avviso "nuova versione disponibile": compare solo se la versione online cambia davvero (2 controlli di fila uguali) */
 (function(){
