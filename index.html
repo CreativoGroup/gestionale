@@ -5084,10 +5084,15 @@ function ricSemaforo(l){
   const reparto = ricIsReparto(l);
   if(l.stato==="Finito") return {stato:"", bg:reparto?"var(--teal)":"#6B4FD8", fg:"#fff", testo:"", colTesto:""};
   const o = l.orderId ? findItem("orders", l.orderId) : null;
+  /* la spunta messa a mano nella scheda vince sempre; senza spunta si guarda il magazzino */
+  const mat = matGet(o);
+  if(mat.stato==="ordinare") return {stato:"rosso", bg:"var(--danger)", fg:"#fff", testo:"Da ordinare", colTesto:"var(--danger)"};
+  if(mat.stato==="mancanti") return {stato:"giallo", bg:"#F5C518", fg:"#1C2430", testo:String(mat.note||"").trim()?`Mancanti: ${String(mat.note).trim()}`:"Mancanti", colTesto:"#8A6500"};
+  if(mat.stato==="laboratorio") return {stato:"verde", bg:"var(--ok)", fg:"#fff", testo:"In laboratorio", colTesto:"var(--ok)"};
   const complete = ((o&&o.magazzino)||[]).filter(m=>m && m.codice && m.colore && m.taglia);
   const felpe = complete.filter(m=>ricRigaFelpa({prodotto:m.nome||catalogNameForCode(m.codice), descrizione:m.codice}));
   const righe = felpe.length ? felpe : complete;
-  if(!righe.length) return {stato:"grigio", bg:"#8A93A0", fg:"#fff", testo:"Materiale non inserito nella scheda", colTesto:"var(--muted)"};
+  if(!righe.length) return {stato:"grigio", bg:"#8A93A0", fg:"#fff", testo:"Materiale da segnare nella scheda", colTesto:"var(--muted)"};
   let presenti=0, daOrdinare=0, inArrivo=0;
   righe.forEach(m=>{
     const manca = Math.max(0, Number(m.daOrdinareQty)||0), riservati = Math.max(0, Number(m._reservedQty)||0);
@@ -11544,6 +11549,7 @@ function removeRiga(collection, id, rigaId){
   const tolta = item.righe.find(r=>r.id===rigaId);
   item.righe = item.righe.filter(r=>r.id!==rigaId);
   /* le caselle Lato cuore / destro / retro restano: passano alla prima riga rimasta */
+  if(tolta && tolta.materiale && item.righe.length) item.righe[0].materiale = tolta.materiale;
   if(tolta && tolta.latiReparto && item.righe.length && !item.righe.some(r=>r&&r.latiReparto)) item.righe[0].latiReparto = tolta.latiReparto;
   if(collection==='orders') recalcFasi(item);
   saveState(collection);
@@ -12423,6 +12429,47 @@ function latiRepartoHtml(o){
     ${LATI_REPARTO.map(([k,lab])=>`<div class="field" style="margin:0;"><label style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.03em;">${lab}</label>
       <input type="text" value="${escapeHtml(l[k]||"")}" placeholder="${lab}…" autocomplete="off" oninput="latiSet('${o.id}','${k}',this.value)"></div>`).join("")}
   </div>`;
+}
+/* ===== Spunte del materiale (a mano) nella descrizione del lavoro: colorano il numero di felpe nella pagina Ricami.
+   Una sola alla volta; si salvano nella riga dell'ordine (campo materiale), come i lati delle felpe. ===== */
+const MATERIALE_STATI=[["ordinare","Da ordinare","#C0392B","#fff"],["mancanti","Mancanti","#F5C518","#1C2430"],["laboratorio","In laboratorio","#2E7D4F","#fff"]];
+function matGet(o){ const r=((o&&o.righe)||[]).find(x=>x&&x.materiale); return (r&&r.materiale)||{stato:"",note:""}; }
+function matSalva(o,m){
+  const rr=(o.righe||[]).filter(x=>x); if(!rr.length) return;
+  rr.forEach(x=>{ delete x.materiale; });
+  if(m.stato || String(m.note||"").trim()) rr[0].materiale=m;
+  saveState("orders");
+}
+function matSpunta(orderId,stato,attiva){
+  const o=findItem("orders",orderId); if(!o) return;
+  matSalva(o,{stato:attiva?stato:"", note:matGet(o).note||""});
+  const box=document.getElementById("mat-"+orderId); if(box) box.innerHTML=matInnerHtml(o);
+  if(attiva && stato==="mancanti") document.getElementById("mat-note-"+orderId)?.focus();
+}
+function matNote(orderId,val){
+  const o=findItem("orders",orderId); if(!o) return;
+  const m=matGet(o), prima=m.stato;
+  /* se scrivi cosa manca, la spunta Mancanti si mette da sola */
+  const stato=String(val||"").trim()?"mancanti":prima;
+  matSalva(o,{stato, note:String(val||"")});
+  if(stato!==prima) MATERIALE_STATI.forEach(([k,,bg,fg])=>{
+    const c=document.getElementById(`mat-${k}-${orderId}`); if(!c) return;
+    const on=k===stato; c.checked=on; c.parentNode.style.background=on?bg:"#fff"; c.parentNode.style.color=on?fg:"var(--text)"; c.parentNode.style.borderColor=on?bg:"var(--border)";
+  });
+}
+function matInnerHtml(o){
+  const m=matGet(o);
+  return MATERIALE_STATI.map(([k,lab,bg,fg])=>{
+    const on=m.stato===k;
+    return `<label style="display:inline-flex;align-items:center;gap:7px;margin:0;padding:7px 12px;border-radius:10px;border:1.5px solid ${on?bg:"var(--border)"};background:${on?bg:"#fff"};color:${on?fg:"var(--text)"};font-size:13px;font-weight:700;cursor:pointer;text-transform:none;letter-spacing:0;">
+      <input type="checkbox" id="mat-${k}-${o.id}" ${on?"checked":""} style="width:16px;height:16px;margin:0;" onchange="matSpunta('${o.id}','${k}',this.checked)">${lab}</label>`
+      + (k==="mancanti"?`<input type="text" id="mat-note-${o.id}" value="${escapeHtml(m.note||"")}" placeholder="Cosa manca? Es. 2 nere L, 1 blu M" autocomplete="off" style="flex:1 1 220px;min-width:180px;height:36px;border:1.5px solid var(--border);border-radius:10px;padding:0 10px;font:inherit;font-size:13px;" oninput="matNote('${o.id}',this.value)">`:"");
+  }).join("");
+}
+function matHtml(o){
+  if(!(ricOrdineHaRicamo(o) || ricIsFelpeReparti(o)) || !(o.righe||[]).length) return "";
+  return `<div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.03em;margin-bottom:5px;">Materiale</div>
+    <div id="mat-${o.id}" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px;">${matInnerHtml(o)}</div>`;
 }
 function latiPrintHtml(o){
   if(!o || !latiHasValue(o)) return "";
@@ -15022,6 +15069,7 @@ function openJobCard(orderId){
         ${orderLinesWithWarehouse(o)}
         <div class="job-v2-desc-block">
           <label class="job-v2-desc-label">Descrizione del lavoro</label>
+          ${matHtml(o)}
           ${latiRepartoHtml(o)}
           ${rtEditorHtml('orders',o)}
         </div>
@@ -15160,7 +15208,7 @@ function duplicateOrder(orderId){
     clienteAvvisato: false,
     note: o.note
   };
-  clone.righe.forEach(r=>{ r.stato = "Da fare"; });
+  clone.righe.forEach(r=>{ r.stato = "Da fare"; delete r.materiale; });
   clone.fasi = [];
   recalcFasi(clone);
   delete clone.numero;
@@ -20643,7 +20691,7 @@ if("serviceWorker" in navigator){
 
 window.addEventListener("error",e=>{ try{ showToast("Errore: "+(e.message||"sconosciuto")); }catch(_){} });
 /* Etichetta versione (in basso a sinistra, piccola) per capire quale versione è aperta */
-(function(){ const d=document.createElement("div"); d.textContent="v. 29/12 10:00"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
+(function(){ const d=document.createElement("div"); d.textContent="v. 29/12 10:04"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
 
 /* Avviso "nuova versione disponibile": compare solo se la versione online cambia davvero (2 controlli di fila uguali) */
 (function(){
