@@ -3517,8 +3517,8 @@ function fromDbRow(collection, r){
   }
 }
 
-/* Incassi, crediti ed entrate/uscite li vede solo l'accesso principale (admin): agli altri quei dati non vengono nemmeno scaricati. */
-const COLLEZIONI_RISERVATE = ["payments","expenses","fixedCosts","entrate"];
+/* Tutti registrano pagamenti, entrate e uscite. Incassi con statistiche, totali e costi fissi li vede solo l'accesso principale (admin). */
+const COLLEZIONI_RISERVATE = ["fixedCosts"];
 function vedeIncassi(){ return !!(currentUser && currentUser.role==="admin"); }
 function collezioniVisibili(){ return Object.keys(TABLES).filter(c=>vedeIncassi() || !COLLEZIONI_RISERVATE.includes(c)); }
 function soloAccessoPrincipale(){
@@ -5503,12 +5503,12 @@ const NAV = [
   {id:"dropbox", label:"Dropbox", icon:"☁", subtitle:"Archivio file collegato al gestionale", group:"Archivio"},
 
   {id:"incassi", label:"Incassi", icon:"€", subtitle:"Report pagamenti e crediti aperti", adminOnly:true, group:"Amministrazione"},
-  {id:"entrateUscite", label:"Entrate e uscite", icon:"±", subtitle:"Altre entrate e spese sostenute", adminOnly:true, group:"Amministrazione"},
+  {id:"entrateUscite", label:"Entrate e uscite", icon:"±", subtitle:"Altre entrate e spese sostenute", group:"Amministrazione"},
   {id:"entrate", label:"Entrate", icon:"+", subtitle:"Altre entrate non legate a un ordine", adminOnly:true, group:"Amministrazione", hidden:true},
   {id:"spese", label:"Spese", icon:"−", subtitle:"Uscite e costi sostenuti", adminOnly:true, group:"Amministrazione", hidden:true},
   {id:"costiFissi", label:"Costi fissi", icon:"▦", subtitle:"F24, bollette, abbonamenti e costi ricorrenti", adminOnly:true, group:"Amministrazione"},
   {id:"domini", label:"Rinnovi domini", icon:"🌐", subtitle:"Domini e hosting SiteGround da rinnovare e rifatturare ai clienti", adminOnly:true, group:"Amministrazione"},
-  {id:"accessi", label:"Accessi", icon:"⚿", subtitle:"Chi può entrare nel gestionale", adminOnly:true, group:"Amministrazione"}
+  {id:"accessi", label:"Accessi", icon:"⚿", subtitle:"Chi può entrare nel gestionale", adminOnly:true, hidden:true, group:"Amministrazione"}
 ];
 function visibleNav(){ return NAV.filter(n => !n.hidden).filter(n => !n.adminOnly || (currentUser && currentUser.role==="admin")); }
 function navBadgeHTML(n){
@@ -5688,7 +5688,7 @@ function jobCardPrintHtml(o){
   const imponibile=Q?QT.lordo:orderImponibile(o), sped=Q?QT.spedizione:orderSpedizioneCosto(o), iva=Q?QT.imposta:orderIva(o), sconto=Q?QT.sconto:(Number(o.sconto)||0);
   const totale=Q?QT.totale:orderTotale(o);
   const ivaOn=Q?QT.imposta>0:!!o.ivaApplicata;
-  const pagamenti=(Q||!vedeIncassi())?[]:state.payments.filter(p=>p.orderId===o.id).sort((a,b)=>String(a.data||"").localeCompare(String(b.data||"")));
+  const pagamenti=Q?[]:state.payments.filter(p=>p.orderId===o.id).sort((a,b)=>String(a.data||"").localeCompare(String(b.data||"")));
   const incassato=pagamenti.reduce((t,x)=>t+Number(x.importo||0),0);
   const saldo=totale-incassato;
   const nomeCliente=c?clientDisplayName(c):"—";
@@ -5771,8 +5771,8 @@ td.n{color:#6B7280;width:24px;}
     ${Q?(sped?tot("Spedizione",fmtMoney(sped)):""):(sconto?tot("Sconto","− "+fmtMoney(sconto)):"")}
     ${ivaOn?tot("IVA 22%",fmtMoney(iva)):""}
     ${tot("TOTALE",fmtMoney(totale),"big")}
-    ${Q||!vedeIncassi()?"":tot("Incassato",fmtMoney(incassato))}
-    ${Q||!vedeIncassi()?"":tot(saldo>0.005?"Saldo da incassare":"Saldo",fmtMoney(saldo),"saldo"+(saldo>0.005?"":" ok"))}
+    ${Q?"":tot("Incassato",fmtMoney(incassato))}
+    ${Q?"":tot(saldo>0.005?"Saldo da incassare":"Saldo",fmtMoney(saldo),"saldo"+(saldo>0.005?"":" ok"))}
     ${ivaOn?"":`<div class="d" style="text-align:right;">Importi IVA esclusa</div>`}
   </div>
 </div>
@@ -5802,7 +5802,6 @@ function clientStatementData(clientId){
   return {c, ordini, tot, inc, res};
 }
 function printClientStatement(clientId){
-  if(soloAccessoPrincipale()) return;
   const {c, ordini, tot, inc, res}=clientStatementData(clientId);
   if(!c) return;
   if(!ordini.length){ showToast("Non ci sono ordini da incassare per questo cliente"); return; }
@@ -5881,7 +5880,6 @@ function clientStatementText(clientId){
   return `Ciao${nome.trim()?nome:""}, ti mandiamo il riepilogo degli ordini ancora da saldare:\n\n${righe}\n\nTOTALE DA PAGARE: ${fmtMoney(res)}\n\nPer il bonifico: ${QUOTE_COMPANY.ragione}\nIBAN ${QUOTE_PAY_DEFAULT.iban}\n\nGrazie!\nCreativò Group`;
 }
 function sendClientStatementWhatsapp(clientId){
-  if(soloAccessoPrincipale()) return;
   const c=state.clients.find(x=>x.id===clientId); if(!c) return;
   const testo=clientStatementText(clientId);
   if(!testo){ showToast("Non ci sono ordini da incassare per questo cliente"); return; }
@@ -5950,7 +5948,7 @@ function renderViewHeading(){
     `;
   }else{
     const logoSrc = document.querySelector(".brand-logo img")?.src || "";
-    wrap.innerHTML = `${logoSrc?`<img class="mob-logo" src="${logoSrc}" alt="Dashboard" title="Vai alla Dashboard" onclick="goTo('dashboard')">`:""}<div class="mob-title-wrap"><h1 id="viewTitle">${currentView==="lavoriCompletati"&&!vedeIncassi()?"LAVORI COMPLETATI":(meta?.label||"")}</h1><p id="viewSubtitle">${currentView==="lavoriCompletati"&&!vedeIncassi()?"Da consegnare e completati recenti":(meta?.subtitle||"")}</p></div>`;
+    wrap.innerHTML = `${logoSrc?`<img class="mob-logo" src="${logoSrc}" alt="Dashboard" title="Vai alla Dashboard" onclick="goTo('dashboard')">`:""}<div class="mob-title-wrap"><h1 id="viewTitle">${meta?.label||""}</h1><p id="viewSubtitle">${meta?.subtitle||""}</p></div>`;
   }
   setTimeout(syncMobileDashboardHeaderOrder,0);
 }
@@ -9236,7 +9234,7 @@ async function segnaConsegnatoDaScheda(orderId){
   const o=findItem("orders",orderId);
   if(!o || o.stato==="Consegnato") return;
   const saldo=orderSaldo(o);
-  if(vedeIncassi() && saldo>0.005 && !confirm(`Ci sono ancora ${fmtMoney(saldo)} da incassare su questo ordine.\n\nSegnarlo come consegnato comunque?`)) return;
+  if(saldo>0.005 && !confirm(`Ci sono ancora ${fmtMoney(saldo)} da incassare su questo ordine.\n\nSegnarlo come consegnato comunque?`)) return;
   const oldState=o.stato;
   o.stato="Consegnato"; o.consegnatoIl=new Date().toISOString();
   const saved=await upsertOneReturning("orders",o);
@@ -9287,7 +9285,7 @@ function completedOrderInvoiceButton(o){
 function completedOrderAmountButton(o){
   const saldo=Math.max(0, Math.round(orderSaldo(o)*100)/100);
   const mani=o.stato==="Completato" ? `<button type="button" style="background:none;border:none;box-shadow:none;font-size:22px;line-height:1;padding:2px 6px;cursor:pointer;vertical-align:middle;" title="Segna CONSEGNATO" aria-label="Segna come consegnato" onclick="segnaConsegnatoDaLista('${o.id}')">🤝</button>` : "";
-  if(saldo<=0.005 || !vedeIncassi()) return mani;
+  if(saldo<=0.005) return mani;
   return `<button class="btn btn-outline btn-sm" style="font-weight:850;white-space:nowrap;color:#111827;border-color:#DDE3EA;" title="Residuo da incassare · clic per aggiungere un pagamento" onclick="openCompletedOrderPayment('${o.id}')">${fmtMoney(saldo)}</button>${mani}`;
 }
 async function segnaConsegnatoDaLista(orderId){
@@ -9352,7 +9350,7 @@ function renderAccessi(){
     ${accessi.errore?`<div class="card" style="margin-bottom:16px;color:var(--danger);">Non riesco a leggere gli accessi: ${escapeHtml(accessi.errore)} <button class="btn btn-outline btn-sm" onclick="caricaAccessi()">Riprova</button></div>`:""}
     <div class="card" style="margin-bottom:16px;">
       <h3 style="margin-top:0;">Operatori</h3>
-      <p class="helptext">Ognuno entra scrivendo il proprio nome e la sua password. Non vede incassi, pagamenti, entrate e spese.</p>
+      <p class="helptext">Ognuno entra scrivendo il proprio nome e la sua password. Può registrare pagamenti, entrate e uscite, ma non vede gli incassi con le statistiche.</p>
       ${WORKERS.map(w=>{ const a=accessi.lista.find(x=>x.operatore===w);
         const stato = !a ? "Nessun accesso" : a.bloccato ? "Bloccato" : `Attivo${a.ultimoAccesso?` · ultimo accesso ${escapeHtml(noteDateLabel(a.ultimoAccesso))}`:" · mai entrato"}`;
         return `<div class="list-row" style="cursor:default;flex-wrap:wrap;"><div><div class="lr-main">${w}</div><div class="lr-sub">${a?`entra con «${w.toLowerCase()}» · `:""}${stato}</div></div>
@@ -9362,7 +9360,7 @@ function renderAccessi(){
     </div>
     <div class="card">
       <h3 style="margin-top:0;">Accesso principale</h3>
-      <p class="helptext">È quello che usi adesso e vede tutto, incassi compresi. Quando tutti hanno il loro accesso, cambia questa password: gli altri dispositivi vengono scollegati.</p>
+      <p class="helptext">È quello che usi adesso e vede tutto, statistiche degli incassi comprese. Quando tutti hanno il loro accesso, cambia questa password: gli altri dispositivi vengono scollegati.</p>
       <button class="btn btn-outline btn-sm" onclick="openAccessoForm('','principale')">Cambia password e scollega gli altri</button>
     </div>`;
 }
@@ -9797,7 +9795,6 @@ function compareOrdersNewestFirst(a,b){
   return String(b?.id||"").localeCompare(String(a?.id||""));
 }
 function creditiApertiCardHtml(groups,title){
-  if(!vedeIncassi()) return "";
   const creditiApertiDash=groups;
   return `
     <div class="card dashboard-crediti-aperti" style="margin-top:16px;">
@@ -9835,7 +9832,6 @@ function creditiApertiRaggruppati(){
     .sort((a,b)=>compareOrdersNewestFirst(a.ultimoInserimentoOrdine,b.ultimoInserimentoOrdine));
 }
 function openCreditiCliente(clientId){
-  if(soloAccessoPrincipale()) return;
   const orders = state.orders
     .filter(o=>o.clientId===clientId && o.stato==="Consegnato" && !o.daFatturare && !o.fatturato)
     .map(o=>({o, saldo:orderSaldo(o)}))
@@ -10652,13 +10648,13 @@ function openClientHistory(clientId){
         ? `<button class="btn btn-outline btn-sm" onclick="openClientDropbox('${c.id}')">APRI DROPBOX</button><button class="btn btn-outline btn-sm" onclick="setClientDropboxFolder('${c.id}')">Modifica Dropbox</button>`
         : `<button class="btn btn-outline btn-sm" onclick="setClientDropboxFolder('${c.id}')">COLLEGA DROPBOX</button>`}
     </div>
-    ${(()=>{if(!vedeIncassi()) return ""; const dovuto=orders.filter(o=>!o.daFatturare && !o.fatturato).reduce((t,o)=>t+Math.max(0,orderSaldo(o)),0); return dovuto>0.005 ? `<div style="margin:0 0 14px;padding:10px 14px;border-radius:12px;background:#FFF1EE;color:var(--danger);font-weight:800;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;"><span>Da incassare in totale: ${fmtMoney(dovuto)}</span><span style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-primary btn-sm" onclick="printClientStatement('${c.id}')" title="Resoconto da stampare o salvare in PDF">CREA RESOCONTO</button>${waMePhone(c.telefono)?`<button class="btn btn-outline btn-sm" onclick="sendClientStatementWhatsapp('${c.id}')" title="Manda il riepilogo come messaggio WhatsApp">RESOCONTO SU WHATSAPP</button>`:""}</span></div>` : "";})()}
+    ${(()=>{const dovuto=orders.filter(o=>!o.daFatturare && !o.fatturato).reduce((t,o)=>t+Math.max(0,orderSaldo(o)),0); return dovuto>0.005 ? `<div style="margin:0 0 14px;padding:10px 14px;border-radius:12px;background:#FFF1EE;color:var(--danger);font-weight:800;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;"><span>Da incassare in totale: ${fmtMoney(dovuto)}</span><span style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-primary btn-sm" onclick="printClientStatement('${c.id}')" title="Resoconto da stampare o salvare in PDF">CREA RESOCONTO</button>${waMePhone(c.telefono)?`<button class="btn btn-outline btn-sm" onclick="sendClientStatementWhatsapp('${c.id}')" title="Manda il riepilogo come messaggio WhatsApp">RESOCONTO SU WHATSAPP</button>`:""}</span></div>` : "";})()}
     <h3>Storico ordini</h3>
     ${orders.length ? orders.map(o=>`
       <div class="list-row" onclick="openJobCard('${o.id}')">
         <div><div class="lr-main">${o.importante?'★ ':''}${orderCategorieLabel(o)}</div><div class="lr-sub">${fmtDate(o.dataConsegna)} — ${orderWorkersLabel(o)}</div></div>
         <div style="display:flex;align-items:center;gap:10px;">
-          ${(()=>{if(!vedeIncassi()||o.daFatturare||o.fatturato) return ""; const sd=orderSaldo(o); if(sd<=0.005) return o.stato==="Consegnato" ? `<span class="pill pill-done">Pagato</span>` : ""; const late=o.stato==="Consegnato"; return `<span style="font-size:12px;font-weight:800;white-space:nowrap;color:${late?"var(--danger)":"var(--muted)"};">Da incassare ${fmtMoney(sd)}</span>`;})()}
+          ${(()=>{if(o.daFatturare||o.fatturato) return ""; const sd=orderSaldo(o); if(sd<=0.005) return o.stato==="Consegnato" ? `<span class="pill pill-done">Pagato</span>` : ""; const late=o.stato==="Consegnato"; return `<span style="font-size:12px;font-weight:800;white-space:nowrap;color:${late?"var(--danger)":"var(--muted)"};">Da incassare ${fmtMoney(sd)}</span>`;})()}
           ${o.fatturato?`<span class="pill pill-done">Fatturato</span>`:(o.daFatturare?`<span class="pill pill-open">Da fatturare</span>`:"")}
           <span>${fmtMoney(orderTotale(o))}</span>
           <span class="pill ${STATUS_CLASS[o.stato]}">${statusDot(o.stato)}${o.stato}</span>
@@ -10795,7 +10791,6 @@ function updateClientCarattere(clientId, value){
   showToast(value ? `Carattere impostato: ${value}` : "Carattere rimosso");
 }
 function deleteClient(id){
-  if(soloAccessoPrincipale()) return;
   askConfirm("Eliminare questo cliente? Gli ordini, preventivi e pagamenti collegati resteranno ma senza cliente associato.", ()=>{
     const ordiniCollegati = state.orders.filter(o=>o.clientId===id);
     const preventiviCollegati = state.quotes.filter(q=>q.clientId===id);
@@ -10866,7 +10861,6 @@ function mergeClientSub(c){
 }
 
 function openMergeClientPicker(clientId, q){
-  if(soloAccessoPrincipale()) return;
   const c=findItem("clients",clientId);
   if(!c) return;
   if(q!==undefined) mergePickSearch=q; else mergePickSearch="";
@@ -10913,7 +10907,6 @@ function mergePreviewFill(keep, dup){
 }
 
 function openMergeClientConfirm(keepId, dupId){
-  if(soloAccessoPrincipale()) return;
   const keep=findItem("clients",keepId), dup=findItem("clients",dupId);
   if(!keep||!dup) return;
   const filled=mergePreviewFill(keep,dup);
@@ -13872,7 +13865,7 @@ function ordiniTableHtml(list){
   return `
     <div class="table-wrap">
       <table class="ordtab">
-        <thead><tr><th>N°</th><th>★</th><th>Cliente</th><th>Categorie</th><th>Operatore</th><th>Consegna</th><th>Totale</th><th>${vedeIncassi()?"Saldo":""}</th><th>Stato</th><th></th></tr></thead>
+        <thead><tr><th>N°</th><th>★</th><th>Cliente</th><th>Categorie</th><th>Operatore</th><th>Consegna</th><th>Totale</th><th>Saldo</th><th>Stato</th><th></th></tr></thead>
         <tbody>
           ${list.length ? list.map(o=>{
             const saldo = orderSaldo(o);
@@ -13884,7 +13877,7 @@ function ordiniTableHtml(list){
               <td>${orderWorkersLabel(o)}</td>
               <td>${fmtDate(o.dataConsegna)}</td>
               <td>${fmtMoney(orderTotale(o))}</td>
-              ${vedeIncassi()?`<td class="${saldo>0.001?'':'sal0'}" style="${saldo>0.001?'color:var(--danger);font-weight:600':''}">${fmtMoney(saldo)}</td>`:`<td class="sal0"></td>`}
+              <td class="${saldo>0.001?'':'sal0'}" style="${saldo>0.001?'color:var(--danger);font-weight:600':''}">${fmtMoney(saldo)}</td>
               <td><span class="pill ${STATUS_CLASS[o.stato]}">${statusDot(o.stato)}${o.stato}</span></td>
               <td style="white-space:nowrap;">
                 <button class="btn btn-outline btn-sm" onclick="openJobCard('${o.id}')">Scheda</button>
@@ -14093,7 +14086,6 @@ async function addOrderInner(){
   })();
 }
 function deleteOrderFromCreditiCliente(orderId, clientId){
-  if(soloAccessoPrincipale()) return;
   askConfirm("Eliminare questo ordine? Verranno rimossi anche gli incassi collegati e la merce riservata verrà restituita al magazzino.", async ()=>{
     const paymentIds = state.payments.filter(p=>p.orderId===orderId).map(p=>p.id);
     const order = findItem('orders', orderId);
@@ -14134,7 +14126,6 @@ function deleteOrderFromCreditiCliente(orderId, clientId){
   });
 }
 function deleteOrder(id){
-  if(soloAccessoPrincipale()) return;
   askConfirm("Eliminare questo ordine? Verranno rimossi anche gli incassi collegati e la merce riservata verrà restituita al magazzino.", async ()=>{
     const paymentIds = state.payments.filter(p=>p.orderId===id).map(p=>p.id);
     const order = findItem('orders', id);
@@ -15388,15 +15379,15 @@ function openJobCard(orderId){
 
       <details class="job-v2-admin-details" ${jobAdminPanelOpenOrderId===o.id?'open':''} ontoggle="setJobAdminPanelOpen('${o.id}',this.open)">
         <summary>
-          <span><strong>5. Amministrazione</strong> <span style="font-weight:500;color:var(--muted);margin-left:8px;">${vedeIncassi()?"Fatturazione, pagamenti, sconti e consegna":"Fatturazione, sconti e consegna"}</span></span>
-          ${vedeIncassi()?`<span class="job-v2-pill job-v2-admin-residuo-pill" style="background:#fff1ef;color:#c94230;">${fmtMoney(saldoResiduo)} residuo</span>`:""}
+          <span><strong>5. Amministrazione</strong> <span style="font-weight:500;color:var(--muted);margin-left:8px;">Fatturazione, pagamenti, sconti e consegna</span></span>
+          <span class="job-v2-pill job-v2-admin-residuo-pill" style="background:#fff1ef;color:#c94230;">${fmtMoney(saldoResiduo)} residuo</span>
         </summary>
         <div class="job-v2-admin-body">
           <section class="job-v2-card" style="--job-accent:#ef5b4a;box-shadow:none;border-radius:13px;">
 
         <div class="job-v2-section-title">
           <h3><span class="job-v2-num">5</span> Amministrazione</h3>
-          ${vedeIncassi()?`<button class="btn btn-primary btn-sm" onclick="openAddPaymentModal('${o.id}')">+ AGGIUNGI PAGAMENTO</button>`:""}
+          <button class="btn btn-primary btn-sm" onclick="openAddPaymentModal('${o.id}')">+ AGGIUNGI PAGAMENTO</button>
         </div>
 
         <div class="job-v2-soft" style="margin-bottom:14px;">
@@ -15447,7 +15438,7 @@ function openJobCard(orderId){
             ${o.daFatturare?`<label class="checkfield" style="margin-top:10px;"><input type="checkbox" ${o.fatturato?'checked':''} onchange="updateOrderCheck('${o.id}','fatturato',this.checked)"> Fatturato</label>`:""}
           </div>
 
-          ${vedeIncassi()?`<div class="job-v2-soft">
+          <div class="job-v2-soft">
             <h4>Pagamenti</h4>
             ${pagamenti.length ? `
               <table class="job-v2-pay-table">
@@ -15464,7 +15455,7 @@ function openJobCard(orderId){
               </table>` : `<p class="empty" style="padding:8px 0;">Nessun pagamento registrato.</p>`}
             <div class="job-v2-money-row" style="margin-top:8px;"><span>Totale incassato</span><strong>${fmtMoney(incassato)}</strong></div>
             <div class="job-v2-money-row balance"><span>Saldo residuo</span><span>${fmtMoney(saldoResiduo)}</span></div>
-          </div>`:""}
+          </div>
         </div>
           </section>
         </div>
@@ -15514,7 +15505,6 @@ function duplicateOrder(orderId){
 }
 
 function openCompletedOrderPayment(orderId){
-  if(soloAccessoPrincipale()) return;
   // Apre direttamente il popup AGGIUNGI PAGAMENTO (senza passare dalla scheda lavoro).
   showToast("Apro il pagamento…");
   try{
@@ -15569,7 +15559,6 @@ function closeAddPaymentModal(orderId){
   else openJobCard(orderId);
 }
 function openAddPaymentModal(orderId, fromList){
-  if(soloAccessoPrincipale()) return;
   addPaymentFromList=!!fromList;
   const o = findItem('orders', orderId);
   const saldo = orderSaldo(o);
@@ -15680,7 +15669,6 @@ async function submitAddPayment(orderId){
 }
 
 function openEditPaymentModal(paymentId, returnOrderId){
-  if(soloAccessoPrincipale()) return;
   const p = findItem('payments', paymentId);
   if(!p) return;
   const orderId = returnOrderId || p.orderId || "";
@@ -15902,7 +15890,6 @@ async function updateOrderCheck(orderId, field, checked){
   openJobCard(orderId);
 }
 function deletePaymentFromCard(paymentId, orderId){
-  if(soloAccessoPrincipale()) return;
   state.payments = state.payments.filter(p=>p.id!==paymentId); dbDelete('payments', paymentId); openJobCard(orderId);
 }
 
@@ -17655,6 +17642,7 @@ function deleteExpense(id){
 
 /* ============ ENTRATE E USCITE (pagina unica) ============ */
 let euFiltro = {mese:"", metodo:"", tipo:""};
+const euRegistratiOra = new Set(); /* movimenti appena inseriti da questo dispositivo, anche con data diversa da oggi */
 function setEuFiltro(k,v){ euFiltro[k]=v; renderEntrateUscite(); }
 function resetEuFiltri(){ euFiltro={mese:"",metodo:"",tipo:""}; renderEntrateUscite(); }
 function parseEuroInput(v){
@@ -17678,7 +17666,9 @@ function openEuForm(tipo){
 function renderEntrateUscite(){
   const ent=(state.entrate||[]).map(e=>({...e, _tipo:"entrata"}));
   const usc=(state.expenses||[]).map(e=>({...e, _tipo:"spesa"}));
-  const tutti=[...ent,...usc];
+  // Gli operatori registrano e ritrovano solo i movimenti di oggi, senza totali: lo storico e le somme li vede l'accesso principale.
+  const completa=vedeIncassi();
+  const tutti=[...ent,...usc].filter(e=>completa || e.data===today() || euRegistratiOra.has(e.id));
   const mesi=[...new Set(tutti.map(e=>String(e.data||"").slice(0,7)).filter(Boolean))].sort().reverse();
   if(euFiltro.mese && !mesi.includes(euFiltro.mese)) euFiltro.mese="";
   const filtroAttivo=!!(euFiltro.mese||euFiltro.metodo||euFiltro.tipo);
@@ -17706,7 +17696,7 @@ function renderEntrateUscite(){
         <button class="btn btn-outline" onclick="toggleForm('euForm')">Annulla</button>
       </div>
     </div>
-    <div class="grid grid-auto" style="margin-bottom:18px;">
+    ${completa?`<div class="grid grid-auto" style="margin-bottom:18px;">
       <div class="card stat"><p class="stat-label">Entrate · ${periodo}</p><p class="stat-value" style="color:var(--ok);">${fmtMoney(totEntrate)}</p></div>
       <div class="card stat"><p class="stat-label">Uscite · ${periodo}</p><p class="stat-value">${fmtMoney(totSpese)}</p></div>
       <div class="card stat"><p class="stat-label">Differenza · ${periodo}</p><p class="stat-value" style="${differenza<0?'color:var(--danger)':'color:var(--ok)'}">${fmtMoney(differenza)}</p><p class="stat-sub">entrate − uscite</p></div>
@@ -17719,7 +17709,7 @@ function renderEntrateUscite(){
       <div class="field" style="margin:0;min-width:160px;"><label>Entrate / uscite</label>
         <select onchange="setEuFiltro('tipo',this.value)"><option value="">Tutte</option><option value="entrata" ${euFiltro.tipo==="entrata"?"selected":""}>Solo entrate</option><option value="spesa" ${euFiltro.tipo==="spesa"?"selected":""}>Solo uscite</option></select></div>
       ${filtroAttivo?`<button class="btn btn-outline btn-sm" onclick="resetEuFiltri()">Azzera filtri</button>`:""}
-    </div>
+    </div>`:`<p class="helptext" style="margin:0 0 14px;">Usa i pulsanti in alto per registrare. Qui sotto trovi i movimenti di oggi.</p>`}
     <div class="table-wrap">
       <table>
         <thead><tr><th>Data</th><th>Tipo</th><th>Descrizione</th><th>Importo</th><th>Metodo</th><th></th></tr></thead>
@@ -17744,6 +17734,7 @@ function addMovimento(){
   if(!descrizione){ showToast("Inserisci una descrizione"); return; }
   if(!(importo>0)){ showToast("Inserisci un importo valido"); return; }
   const rec={id:uid(), descrizione, importo:Math.round(importo*100)/100, metodo:document.getElementById("eu-metodo").value, data:document.getElementById("eu-data").value||today()};
+  euRegistratiOra.add(rec.id);
   if(tipo==="entrata"){ state.entrate.push(rec); saveState('entrate'); }
   else { state.expenses.push(rec); saveState('expenses'); }
   renderEntrateUscite();
@@ -20996,7 +20987,7 @@ if("serviceWorker" in navigator){
 
 window.addEventListener("error",e=>{ try{ showToast("Errore: "+(e.message||"sconosciuto")); }catch(_){} });
 /* Etichetta versione (in basso a sinistra, piccola) per capire quale versione è aperta */
-(function(){ const d=document.createElement("div"); d.textContent="v. 29/12 11:15"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
+(function(){ const d=document.createElement("div"); d.textContent="v. 29/12 11:35"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
 
 /* Avviso "nuova versione disponibile": compare solo se la versione online cambia davvero (2 controlli di fila uguali) */
 (function(){
