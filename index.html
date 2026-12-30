@@ -3090,6 +3090,7 @@
   </main>
 </div>
 <div class="modal-backdrop" id="modalBackdrop"><button class="mob-modal-x" onclick="if(jobCardEditSnapshot){var _o=findItem('orders',jobCardEditSnapshot.orderId);if(jobCardMissingFilo(_o)){jobCardFiloBlock(_o);return;}if(jobCardNeedsWorker(_o)){jobCardWorkerBlock(jobCardEditSnapshot.orderId);return;}}closeModal()" aria-label="Chiudi">✕</button><div class="modal" id="modalBody"></div></div>
+<div class="modal-backdrop" id="ricBackdrop" style="z-index:100010;"><button class="mob-modal-x" onclick="closeRicamo()" aria-label="Chiudi">✕</button><div class="modal" id="ricBody"></div></div>
 <nav class="mob-bar" id="mobBar"></nav>
 <div class="mob-sheet-bg" onclick="closeMobSheet()"></div>
 <div class="mob-sheet" id="mobSheet"></div>
@@ -4529,8 +4530,7 @@ async function deleteRicamo(id){
   ricamiState = ricamiState.filter(x=>x.id!==id);
   if(RICAMI_DB){ const {error}=await sb.from(RICAMI_TABLE).delete().eq("id",id); if(error) showToast("Errore nell'eliminazione: riprova"); }
   else ricamiLocalWrite(ricamiState);
-  ricamiOpenId = null;
-  closeModal();
+  closeRicamo();
 }
 function ricamiFind(id){ return ricamiState.find(x=>x.id===id); }
 /* Ogni ordine aperto con una riga di ricamo ha in automatico il suo lavoro ricamo
@@ -4725,6 +4725,8 @@ function ricSetInizioOrdine(id, date){
   const v = String(date||"").trim();
   o.fasi = v ? [{key:"__inizio_lavoro__", date:v}, ...keep] : keep;
   saveState("orders");
+  ricAggiornaSnapshot(o, ["fasi"]);
+  if(ricSchedaAperta(o.id)) openJobCard(o.id);
   showToast(v ? "Data di inizio aggiornata anche nella scheda di lavoro" : "Data di inizio tornata al calcolo automatico");
   openRicamo(id);
 }
@@ -5058,7 +5060,7 @@ function ricCardHtml(l){
   const statoCol = l.stato==="Finito" ? "var(--ok)" : running.length ? "var(--accent)" : "var(--muted)";
   const reparto = ricIsReparto(l);
   const macch = [...ricMacchineLavoro(l)].join(" + ");
-  return `<div class="card" style="cursor:pointer;margin:0;${reparto?"":"background:#F5F2FF;border:1px solid #CFC3FF;"}" onclick="openRicamo('${l.id}')">
+  return `<div class="card" style="cursor:pointer;margin:0;${reparto?"":"background:#F5F2FF;border:1px solid #CFC3FF;"}" onclick="ricApriLavoro('${l.id}')">
     <div style="font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;margin-bottom:4px;color:${reparto?"var(--teal)":"#6B4FD8"};">${reparto?"Felpe per reparti":"Altra lavorazione"}${macch?` · ${escapeHtml(macch)}`:""}</div>
     <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start;">
       <strong style="font-size:15px;">${escapeHtml(ricamoTitolo(l))}</strong>
@@ -5090,8 +5092,8 @@ function ricCardHtml(l){
 function ricStartTick(){
   if(ricamiTick) return;
   ricamiTick = setInterval(()=>{
-    if(currentView!=="ricami"){ clearInterval(ricamiTick); ricamiTick=null; return; }
     if(ricamiOpenId){ if(!userIsEditingAnyField()) ricRefreshCalc(ricamiOpenId); return; }
+    if(currentView!=="ricami"){ clearInterval(ricamiTick); ricamiTick=null; return; }
     if(!userIsEditingAnyField() && !document.getElementById("modalBackdrop")?.classList.contains("open")) renderRicami();
   }, 60000);
 }
@@ -5109,9 +5111,39 @@ async function newRicamo(orderId){
   openRicamo(l.id);
 }
 
-/* ---- Scheda del lavoro (popup) ---- */
+/* Dalla pagina Ricami si apre direttamente la scheda di lavoro dell'ordine; i dettagli tecnici del ricamo
+   stanno in un secondo popup, sopra la scheda (pulsante DETTAGLI TECNICI). Senza ordine si aprono subito i dettagli. */
+let ricUltimoAperto = null;
+function ricApriLavoro(id){
+  const l = ricamiFind(id); if(!l) return;
+  ricUltimoAperto = id;
+  if(l.orderId && findItem("orders", l.orderId)) openJobCard(l.orderId); else openRicamo(id);
+}
+async function ricApriDettagli(orderId){
+  const cerca = ()=>{ const list = ricamiState.filter(l=>l.orderId===orderId); return list.find(l=>l.id===ricUltimoAperto) || list.find(l=>l.stato!=="Finito") || list[0]; };
+  if(!ricamiLoaded) await loadRicami();
+  if(!cerca()) await ricamiAutoSync();
+  const l = cerca();
+  if(!l){ showToast("Per questo ordine non ci sono dettagli tecnici di ricamo"); return; }
+  if(!ricSchedaAperta(orderId)) return;   /* la scheda è stata chiusa mentre si caricava */
+  openRicamo(l.id);
+}
+/* Vero se sotto il popup dei dettagli è aperta la scheda di lavoro di questo ordine */
+function ricSchedaAperta(orderId){
+  return !!orderId && document.getElementById("modalBackdrop").classList.contains("open")
+    && document.querySelector("#modalBody [data-job-order]")?.dataset.jobOrder===orderId;
+}
+/* Quello che si cambia dai dettagli è già salvato: la X della scheda non deve riportarlo indietro */
+function ricAggiornaSnapshot(o, campi){
+  if(!o || !jobCardEditSnapshot || jobCardEditSnapshot.orderId!==o.id) return;
+  campi.forEach(k=>{ jobCardEditSnapshot.order[k] = o[k]===undefined ? undefined : JSON.parse(JSON.stringify(o[k])); });
+}
+
+/* ---- Dettagli tecnici del ricamo (popup sopra la scheda di lavoro) ---- */
 function openRicamo(id){
   const l = ricamiFind(id); if(!l) return;
+  const eraAperto = k => ricamiOpenId===id && !!document.getElementById(k)?.open;
+  const altroAperto = eraAperto("ric-altro"), orariAperto = eraAperto("ric-orari");
   ricamiOpenId = id;
   const imp = ricImp(l);
   const ordini = ricOrdiniSelezionabili(l.orderId);
@@ -5140,27 +5172,10 @@ function openRicamo(id){
       <td><button class="btn btn-ghost btn-sm" title="Togli questo ricamo" onclick="ricDelRiga('${l.id}','${r.id}')">🗑</button></td>
     </tr>`;
   }).join("");
-  document.getElementById("modalBody").innerHTML = `
+  document.getElementById("ricBody").innerHTML = `
     <button class="close-x" onclick="closeRicamo()">×</button>
-    <h2 style="margin-bottom:4px;">✣ ${escapeHtml(ricamoTitolo(l))}</h2>
+    <h2 style="margin-bottom:4px;">Dettagli tecnici · ${escapeHtml(ricamoTitolo(l))}</h2>
     <p class="helptext" style="margin:0 0 14px;">Pianificazione ricamo: tempo previsto calcolato dai punti, tempo reale con ▶ Avvia / ■ Fine.</p>
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;">
-      <div class="field" style="grid-column:span 2;"><label>Ordine collegato</label>
-        <select onchange="ricSet('${l.id}','orderId',this.value,true)">
-          <option value="">— nessun ordine —</option>
-          ${ordini.map(x=>`<option value="${x.id}" ${x.id===l.orderId?"selected":""}>${escapeHtml(clientName(x.clientId))}${x.numero?` · n. ${x.numero}`:""}${x.dataConsegna?` · consegna ${fmtDate(x.dataConsegna)}`:""}</option>`).join("")}
-        </select>
-        ${o?`<a href="#" style="font-size:12px;" onclick="event.preventDefault();ricamiOpenId=null;openJobCard('${o.id}')">Apri la scheda dell'ordine →</a>`:""}</div>
-      <div class="field"><label>Nome del lavoro (facoltativo)</label>${inp(l.titolo, `ricSet('${l.id}','titolo',this.value.trim(),true)`, `placeholder="${escapeHtml(o?clientName(o.clientId):"Es. Cardiologia San Raffaele")}"`)}</div>
-      <div class="field"><label>Numero di felpe</label><input type="number" min="0" value="${ricFelpe(l)||""}" oninput="ricSet('${l.id}','numFelpe',this.value,false,true)" onchange="ricSet('${l.id}','numFelpe',this.value,true)">
-        ${l.orderId&&!l.numFelpeManuale?`<div style="font-size:11px;color:var(--muted);">preso dall'ordine</div>`:l.orderId?`<a href="#" style="font-size:11px;" onclick="event.preventDefault();ricSet('${l.id}','numFelpeManuale',false,true)">riprendi dall'ordine</a>`:""}</div>
-      <div class="field"><label>Operatore (facoltativo)</label><select onchange="ricSet('${l.id}','operatore',this.value)"><option value="">— nessuno —</option>${WORKERS.map(w=>`<option ${w===l.operatore?"selected":""}>${w}</option>`).join("")}</select></div>
-      ${o ? `<div class="field"><label>Inizio lavoro</label><input type="date" value="${escapeHtml(ricInizioOrdine(l))}" onchange="ricSetInizioOrdine('${l.id}',this.value)">
-          <div style="font-size:11px;color:var(--muted);">${getWorkStartMeta(o)?.date ? "uguale alla scheda di lavoro (cambia anche lì)" : "calcolata dalla scheda di lavoro (cambia anche lì)"} · non sposta la coda dei ricami, che parte da adesso</div></div>`
-        : `<div class="field"><label>Inizio previsto</label><input type="datetime-local" value="${escapeHtml(l.inizioPrevisto||"")}" onchange="ricSet('${l.id}','inizioPrevisto',this.value)"></div>`}
-      <div class="field"><label>Stato</label><select onchange="ricSet('${l.id}','stato',this.value)">${RICAMI_STATI.map(s=>`<option ${s===(l.stato||"Da fare")?"selected":""}>${s}</option>`).join("")}</select></div>
-    </div>
-
     <h3 style="margin:18px 0 8px;font-size:15px;">Ricami</h3>
     <div style="overflow-x:auto;">
       <table class="lines-table" style="min-width:980px;">
@@ -5172,14 +5187,33 @@ function openRicamo(id){
 
     <div id="ric-calc" style="margin-top:16px;"></div>
 
+    <details id="ric-altro" style="margin-top:16px;" ${altroAperto?"open":""}>
+      <summary style="cursor:pointer;font-weight:700;margin-bottom:10px;">Ordine collegato, numero di felpe, stato, nomi da ricamare e note</summary>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;">
+      <div class="field" style="grid-column:span 2;"><label>Ordine collegato</label>
+        <select onchange="ricSet('${l.id}','orderId',this.value,true)">
+          <option value="">— nessun ordine —</option>
+          ${ordini.map(x=>`<option value="${x.id}" ${x.id===l.orderId?"selected":""}>${escapeHtml(clientName(x.clientId))}${x.numero?` · n. ${x.numero}`:""}${x.dataConsegna?` · consegna ${fmtDate(x.dataConsegna)}`:""}</option>`).join("")}
+        </select>
+        ${o&&!ricSchedaAperta(o.id)?`<a href="#" style="font-size:12px;" onclick="event.preventDefault();ricUltimoAperto='${l.id}';closeRicamo();openJobCard('${o.id}')">Apri la scheda dell'ordine →</a>`:""}</div>
+      <div class="field"><label>Nome del lavoro (facoltativo)</label>${inp(l.titolo, `ricSet('${l.id}','titolo',this.value.trim(),true)`, `placeholder="${escapeHtml(o?clientName(o.clientId):"Es. Cardiologia San Raffaele")}"`)}</div>
+      <div class="field"><label>Numero di felpe</label><input type="number" min="0" value="${ricFelpe(l)||""}" oninput="ricSet('${l.id}','numFelpe',this.value,false,true)" onchange="ricSet('${l.id}','numFelpe',this.value,true)">
+        ${l.orderId&&!l.numFelpeManuale?`<div style="font-size:11px;color:var(--muted);">preso dall'ordine</div>`:l.orderId?`<a href="#" style="font-size:11px;" onclick="event.preventDefault();ricSet('${l.id}','numFelpeManuale',false,true)">riprendi dall'ordine</a>`:""}</div>
+      <div class="field"><label>Operatore (facoltativo)</label><select onchange="ricSet('${l.id}','operatore',this.value)"><option value="">— nessuno —</option>${WORKERS.map(w=>`<option ${w===l.operatore?"selected":""}>${w}</option>`).join("")}</select></div>
+      ${o ? `<div class="field"><label>Inizio lavoro</label><input type="date" value="${escapeHtml(ricInizioOrdine(l))}" onchange="ricSetInizioOrdine('${l.id}',this.value)">
+          <div style="font-size:11px;color:var(--muted);">${getWorkStartMeta(o)?.date ? "uguale alla scheda di lavoro (cambia anche lì)" : "calcolata dalla scheda di lavoro (cambia anche lì)"} · non sposta la coda dei ricami, che parte da adesso</div></div>`
+        : `<div class="field"><label>Inizio previsto</label><input type="datetime-local" value="${escapeHtml(l.inizioPrevisto||"")}" onchange="ricSet('${l.id}','inizioPrevisto',this.value)"></div>`}
+      <div class="field"><label>Stato</label><select onchange="ricSet('${l.id}','stato',this.value)">${RICAMI_STATI.map(s=>`<option ${s===(l.stato||"Da fare")?"selected":""}>${s}</option>`).join("")}</select></div>
+    </div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:16px;">
       <div class="field"><label>Nomi da ricamare (uno per riga) · ${nomi.length} nomi</label>
         <textarea rows="5" placeholder="Mario Rossi&#10;Dott.ssa Bianchi&#10;…" onchange="ricSet('${l.id}','nomi',this.value,true)">${escapeHtml(l.nomi||"")}</textarea>
         <div style="font-size:11.5px;color:var(--muted);">Se li scrivi, le righe Brother usano il numero dei nomi al posto del numero di felpe.</div></div>
       <div class="field"><label>Note per i ragazzi</label><textarea rows="5" onchange="ricSet('${l.id}','note',this.value)">${escapeHtml(l.note||"")}</textarea></div>
     </div>
+    </details>
 
-    <details style="margin-top:14px;">
+    <details id="ric-orari" style="margin-top:14px;" ${orariAperto?"open":""}>
       <summary style="cursor:pointer;font-weight:700;">Chi lavora, orari dei ragazzi e velocità delle macchine (modificabili)</summary>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:10px;">
         <div class="field"><label>Chi usa la SWF</label><select onchange="ricSetImp('${l.id}','swfOp',this.value,false,true)">${WORKERS.map(w=>`<option ${w===imp.swfOp?"selected":""}>${w}</option>`).join("")}</select></div>
@@ -5212,11 +5246,16 @@ function openRicamo(id){
       </div>
       <button class="btn btn-outline" style="color:var(--danger);" onclick="deleteRicamo('${l.id}')">Elimina lavoro</button>
     </div>`;
-  document.getElementById("modalBackdrop").classList.add("open");
+  document.getElementById("ricBackdrop").classList.add("open");
   ricRefreshCalc(id);
   ricStartTick();
 }
-function closeRicamo(){ ricamiOpenId = null; closeModal(); }
+/* Chiude solo i dettagli: se sotto c'è la scheda di lavoro, quella resta aperta */
+function closeRicamo(){
+  ricamiOpenId = null;
+  document.getElementById("ricBackdrop").classList.remove("open");
+  if(!document.getElementById("modalBackdrop").classList.contains("open")) renderCurrentView();
+}
 /* Quando il lavoro di ricamo è terminato, l'ordine collegato passa da solo a "Completato"
    (così finisce subito in LAVORI COMPLETATI). Se lo stesso ordine ha altri lavori di ricamo
    ancora aperti aspetta l'ultimo. Se l'ordine non ha operatore prende quello del ricamo. */
@@ -5234,6 +5273,7 @@ async function ricCompletaOrdine(l){
   const i = state.orders.findIndex(x=>x.id===o.id);
   if(!saved){ if(i>=0) state.orders[i]=prima; showToast("Ordine non spostato nei completati: riprova"); return false; }
   if(i>=0) state.orders[i]=saved;
+  ricAggiornaSnapshot(saved, ["stato","consegnatoIl","worker","fasi"]);
   return true;
 }
 /* All'apertura: i lavori di ricamo già terminati (anche prima di questa regola) portano
@@ -5266,8 +5306,13 @@ async function ricLavoroTerminato(id){
   ricCoda().forEach((x,i)=>{ if(ricNum(x.posizioneCoda)>0 && ricNum(x.posizioneCoda)!==i+1){ x.posizioneCoda = i+1; cambiati.push(x); } });
   for(const x of cambiati) await saveRicamo(x);
   const completato = await ricCompletaOrdine(l);
+  const scheda = ricSchedaAperta(l.orderId);
   closeRicamo();
-  renderCurrentView();
+  if(scheda){
+    /* si chiude anche la scheda di lavoro; se l'ordine resta aperto e manca filo o operatore, la scheda lo chiede */
+    saveJobCard(l.orderId);
+    if(ricSchedaAperta(l.orderId)) return;
+  } else renderCurrentView();
   showToast(completato ? "Lavoro terminato: l'ordine è ora in LAVORI COMPLETATI" : "Lavoro terminato: tolto dalla coda dei ricami");
 }
 async function ricRimettiInCoda(id){
@@ -5278,7 +5323,7 @@ async function ricRimettiInCoda(id){
     const vecchio = o.stato; o.stato = "In produzione";
     const saved = await upsertOneReturning("orders", o);
     const i = state.orders.findIndex(x=>x.id===o.id);
-    if(saved){ if(i>=0) state.orders[i]=saved; } else { o.stato = vecchio; showToast("Ordine non aggiornato: riprova"); return; }
+    if(saved){ if(i>=0) state.orders[i]=saved; ricAggiornaSnapshot(saved, ["stato"]); if(ricSchedaAperta(saved.id)) openJobCard(saved.id); } else { o.stato = vecchio; showToast("Ordine non aggiornato: riprova"); return; }
   }
   l.stato = "Da fare";
   delete l.terminatoIl;
@@ -15201,7 +15246,7 @@ function openJobCard(orderId){
   const stateColor = (o.stato==="In produzione" && orderHasExternal(o)) ? "#fff" : statusTextColor(o.stato);
 
   document.getElementById("modalBody").innerHTML = `
-    <div class="job-v2">
+    <div class="job-v2" data-job-order="${o.id}">
       <div class="job-v2-head">
         <div>
           <button class="btn btn-ghost btn-sm" style="padding-left:0;" onclick="cancelJobCard('${o.id}')">← Torna</button>
@@ -15279,7 +15324,10 @@ function openJobCard(orderId){
         </div>
         ${orderLinesWithWarehouse(o)}
         <div class="job-v2-desc-block">
-          <label class="job-v2-desc-label">Descrizione del lavoro</label>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+            <label class="job-v2-desc-label" style="margin:0;">Descrizione del lavoro</label>
+            ${ricOrdineHaRicamo(o)?`<button type="button" class="btn btn-primary btn-sm" title="Ricami, punti, macchine, tempi e posto in coda" onclick="ricApriDettagli('${o.id}')">✣ DETTAGLI TECNICI</button>`:""}
+          </div>
           ${matHtml(o)}
           ${latiRepartoHtml(o)}
           ${rtEditorHtml('orders',o)}
@@ -21059,7 +21107,7 @@ if("serviceWorker" in navigator){
 
 window.addEventListener("error",e=>{ try{ showToast("Errore: "+(e.message||"sconosciuto")); }catch(_){} });
 /* Etichetta versione (in basso a sinistra, piccola) per capire quale versione è aperta */
-(function(){ const d=document.createElement("div"); d.textContent="v. 30/12 18:25"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
+(function(){ const d=document.createElement("div"); d.textContent="v. 30/12 19:10"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
 
 /* Avviso "nuova versione disponibile": compare solo se la versione online cambia davvero (2 controlli di fila uguali) */
 (function(){
