@@ -5016,7 +5016,7 @@ function ricAggiornaSim(){
   el.innerHTML = r.fine ? `pronto indicativamente <b style="color:var(--accent);">${ricDataBreve(r.fineMargine||r.fine)}</b> <span style="color:var(--muted);font-size:13px;">(${fmtRicMin(r.rimanente)} di macchina)</span>` : "—";
 }
 /* Semaforo del materiale sul numero di felpe: usa le righe "Prodotto / Magazzino" della scheda di lavoro.
-   Rosso = non c'è ancora niente ed è da ordinare · Giallo = ne manca una parte (o è già ordinato ma non arrivato)
+   Rosso = non c'è ancora niente ed è da ordinare · Arancione = è tutto nel carrello del fornitore · Giallo = ne manca una parte
    Verde = ci sono tutte · Grigio = nella scheda non è stato inserito nessun prodotto, quindi non si può sapere. */
 function ricSemaforo(l){
   const reparto = ricIsReparto(l);
@@ -5025,6 +5025,7 @@ function ricSemaforo(l){
   /* la spunta messa a mano nella scheda vince sempre; senza spunta si guarda il magazzino */
   const mat = matGet(o);
   if(mat.stato==="ordinare") return {stato:"rosso", bg:"var(--danger)", fg:"#fff", testo:"Da ordinare", colTesto:"var(--danger)"};
+  if(mat.stato==="carrello") return {stato:"arancione", bg:"#EC7A08", fg:"#fff", testo:"Nel carrello", colTesto:"#B45309"};
   if(mat.stato==="mancanti") return {stato:"giallo", bg:"#F5C518", fg:"#1C2430", testo:String(mat.note||"").trim()?`Mancanti: ${String(mat.note).trim()}`:"Mancanti", colTesto:"#8A6500"};
   if(mat.stato==="laboratorio") return {stato:"verde", bg:"var(--ok)", fg:"#fff", testo:"In laboratorio", colTesto:"var(--ok)"};
   const complete = ((o&&o.magazzino)||[]).filter(m=>m && m.codice && m.colore && m.taglia);
@@ -5043,9 +5044,10 @@ function ricSemaforo(l){
   const parti = [];
   if(presenti) parti.push(`${presenti} present${presenti===1?"e":"i"}`);
   if(daOrdinare) parti.push(`${daOrdinare} da ordinare`);
-  if(inArrivo) parti.push(`${inArrivo} in arrivo (già in ordine)`);
+  if(inArrivo) parti.push(`${inArrivo} nel carrello`);
   const testo = parti.join(" · ");
   if(!presenti && daOrdinare) return {stato:"rosso", bg:"var(--danger)", fg:"#fff", testo, colTesto:"var(--danger)"};
+  if(!presenti) return {stato:"arancione", bg:"#EC7A08", fg:"#fff", testo, colTesto:"#B45309"};
   return {stato:"giallo", bg:"#F5C518", fg:"#1C2430", testo, colTesto:"#8A6500"};
 }
 function ricCardHtml(l){
@@ -12639,7 +12641,7 @@ function latiRepartoHtml(o){
 }
 /* ===== Spunte del materiale (a mano) nella descrizione del lavoro: colorano il numero di felpe nella pagina Ricami.
    Una sola alla volta; si salvano nella riga dell'ordine (campo materiale), come i lati delle felpe. ===== */
-const MATERIALE_STATI=[["ordinare","Da ordinare","#C0392B","#fff"],["mancanti","Mancanti","#F5C518","#1C2430"],["laboratorio","In laboratorio","#2E7D4F","#fff"]];
+const MATERIALE_STATI=[["ordinare","Da ordinare","#C0392B","#fff"],["carrello","Nel carrello","#EC7A08","#fff"],["mancanti","Mancanti","#F5C518","#1C2430"],["laboratorio","In laboratorio","#2E7D4F","#fff"]];
 function matGet(o){ const r=((o&&o.righe)||[]).find(x=>x&&x.materiale); return (r&&r.materiale)||{stato:"",note:""}; }
 function matSalva(o,m){
   const rr=(o.righe||[]).filter(x=>x); if(!rr.length) return;
@@ -21057,7 +21059,7 @@ if("serviceWorker" in navigator){
 
 window.addEventListener("error",e=>{ try{ showToast("Errore: "+(e.message||"sconosciuto")); }catch(_){} });
 /* Etichetta versione (in basso a sinistra, piccola) per capire quale versione è aperta */
-(function(){ const d=document.createElement("div"); d.textContent="v. 30/12 18:10"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
+(function(){ const d=document.createElement("div"); d.textContent="v. 30/12 18:25"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
 
 /* Avviso "nuova versione disponibile": compare solo se la versione online cambia davvero (2 controlli di fila uguali) */
 (function(){
