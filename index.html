@@ -19186,8 +19186,7 @@ function dominiAzioniHTML(x, compact){
   if(!x.dismesso && (st.k==="scaduto"||st.k==="scadenza"||st.k==="senzaData"||compact!==true)) b.push(`<button class="btn btn-primary btn-sm" title="Ho rinnovato su SiteGround: sposta la scadenza di un anno" onclick="openDominioRinnovo('${x.id}')">↻ Rinnovato</button>`);
   if(x.daFatturare) b.push(`<button class="btn btn-outline btn-sm" title="Ho emesso la fattura al cliente" onclick="dominioFatturato('${x.id}')">✓ Fatturato</button>`);
   if(!compact){
-    const cl = x.clientId ? (state.clients||[]).find(c=>c.id===x.clientId) : null;
-    if(cl && cl.email && !x.dismesso) b.push(`<button class="btn btn-ghost btn-sm" title="Scrivi al cliente per avvisarlo della scadenza" onclick="dominioAvvisaCliente('${x.id}')">✉</button>`);
+    if(!x.interno && !x.dismesso) b.push(`<button class="btn btn-outline btn-sm" title="Chiedi al cliente se vuole rinnovare" onclick="dominioAvvisaCliente('${x.id}')">✉ Invia mail</button>`);
     b.push(`<button class="btn btn-ghost btn-sm" title="Modifica" onclick="openDominioForm('${x.id}')">✎</button>`);
   }
   return `<div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;">${b.join("")}</div>`;
@@ -19329,13 +19328,68 @@ async function dominioFatturato(id){
   delete upd.daFatturareImporto;
   if(await saveDominio(upd)){ renderCurrentView(); showToast("Segnato come fatturato"); }
 }
+/* Stesse regole della funzione "domini-avvisi": le righe con {prezzo} spariscono se il prezzo non c'è */
+function dominioRiempiTesto(tpl, x, cl){
+  const nome = String((cl.tipo==="Business" ? cl.refNome : cl.nome)||"").trim(), p = Number(x.prezzo)||0;
+  const v = {saluto: nome?`Buongiorno ${nome},`:"Buongiorno,", dominio:x.dominio||"", scadenza:fmtDate(x.scadenza), prezzo:fmtMoney(p)};
+  return String(tpl||"").split("\n").filter(l=>p>0 || !l.includes("{prezzo}")).join("\n").replace(/\{(saluto|dominio|scadenza|prezzo)\}/g,(_,k)=>v[k]);
+}
 function dominioAvvisaCliente(id){
   const x = dominiFind(id); if(!x) return;
-  const cl = (state.clients||[]).find(c=>c.id===x.clientId); if(!cl || !cl.email){ showToast("Il cliente non ha un'email in anagrafica"); return; }
-  const nome = cl.tipo==="Business" ? (cl.refNome || "") : (cl.nome || "");
-  const oggetto = `Rinnovo dominio ${x.dominio}`;
-  const corpo = `Ciao${nome?" "+nome:""},\n\nti ricordiamo che il ${String(x.tipo||"dominio").toLowerCase()} ${x.dominio} scade il ${fmtDate(x.scadenza)}.\n${x.prezzo?`Il rinnovo annuale costa ${fmtMoney(x.prezzo)}.\n`:""}Se per te va bene procediamo noi con il rinnovo, così il sito e le email continuano a funzionare senza interruzioni.\n\nUn saluto,\nCreativò Group`;
-  window.open(`mailto:${encodeURIComponent(cl.email)}?subject=${encodeURIComponent(oggetto)}&body=${encodeURIComponent(corpo)}`, "_blank");
+  const cl = dominioCliente(x);
+  if(!cl){ openDominioForm(id); showToast("Prima collega il cliente a questo dominio"); return; }
+  if(!cl.email){ showToast("Il cliente non ha un'email in anagrafica: aggiungila nella sua scheda"); return; }
+  if(!x.scadenza){ openDominioForm(id); showToast("Prima inserisci la scadenza"); return; }
+  if(!dominiAvvisiCfg){ showToast("Testo della mail non disponibile: ricarica la pagina"); return; }
+  const a = dominioAvviso(x);
+  document.getElementById("modalBody").innerHTML = `
+    <button class="close-x" onclick="closeModal()">×</button>
+    <h2 style="margin-bottom:6px;">Invia mail: ${escapeHtml(x.dominio)}</h2>
+    <p style="color:var(--muted);margin:0 0 14px;">A: <b>${escapeHtml(clientDisplayName(cl))}</b> · ${escapeHtml(cl.email)}</p>
+    ${a && a.stato!=="errore" ? `<p style="color:var(--warn);font-weight:700;margin:0 0 14px;">${a.stato==="inviato"?`Attenzione: già avvisato il ${escapeHtml(formatDateTimeIt(a.inviato_il))}.`:"Attenzione: un invio precedente è rimasto in dubbio, controlla nella posta inviata."}</p>` : ""}
+    <div class="field"><label>Oggetto</label><input id="di-oggetto" value="${escapeHtml(dominioRiempiTesto(dominiAvvisiCfg.oggetto,x,cl))}"></div>
+    <div class="field" style="margin-top:10px;"><label>Testo</label><textarea id="di-testo" rows="13">${escapeHtml(dominioRiempiTesto(dominiAvvisiCfg.testo,x,cl))}</textarea>
+      <span class="helptext" style="margin:4px 0 0;">Le modifiche valgono solo per questa mail. Saluti e firma con logo si aggiungono da soli.</span></div>
+    <div class="form-actions" style="margin-top:14px;">
+      <button class="btn btn-primary" id="di-invia" onclick="dominioInviaMail('${x.id}')">✉ ${a&&a.stato!=="errore"?"Invia di nuovo":"Invia"}</button>
+      <button class="btn btn-outline" onclick="closeModal()">Annulla</button>
+    </div>`;
+  document.getElementById("modalBackdrop").classList.add("open");
+}
+async function dominioInviaMail(id){
+  const x = dominiFind(id), cl = x && dominioCliente(x); if(!cl || !cl.email) return;
+  const btn = document.getElementById("di-invia"); if(!btn || btn.disabled) return;
+  const subject = document.getElementById("di-oggetto").value.trim(), bodyText = document.getElementById("di-testo").value.trim();
+  if(!subject || !bodyText){ showToast("Oggetto e testo sono obbligatori"); return; }
+  btn.disabled = true; btn.textContent = "Invio in corso…";
+  const to = String(cl.email).trim(), T = "domini_avvisi", prima = dominioAvviso(x);
+  let riga = null, esitoCerto = true;
+  try{
+    /* Si prenota prima di spedire: così l'avviso automatico non scrive una seconda volta */
+    const q = prima
+      ? sb.from(T).update({stato:"in_invio", email:to, tentativi:(prima.tentativi||1)+1, errore:null}).eq("id",prima.id).eq("tentativi",prima.tentativi).select().maybeSingle()
+      : sb.from(T).insert({dominio_id:x.id, dominio:x.dominio, scadenza:x.scadenza, email:to}).select().maybeSingle();
+    const {data, error} = await q;
+    if(error && error.code!=="23505") throw error;
+    if(error || !data) throw new Error("questo avviso è appena partito in automatico, ricontrolla");
+    riga = data;
+    const {data:sd} = await sb.auth.getSession();
+    if(!sd?.session?.access_token) throw new Error("sessione scaduta, rientra nel gestionale");
+    esitoCerto = false;
+    const r = await fetch(`${SUPABASE_URL}/functions/v1/gmail-send`,{method:"POST",headers:{"Authorization":`Bearer ${sd.session.access_token}`,"apikey":SUPABASE_KEY,"Content-Type":"application/json"},body:JSON.stringify({mode:"new",to,subject,bodyText,attachments:[]})});
+    const d = await r.json().catch(()=>({}));
+    if(!r.ok){ esitoCerto = true; throw new Error(d.error||d.message||`errore ${r.status}`); }
+    const {error:e2} = await sb.from(T).update({stato:"inviato", inviato_il:new Date().toISOString()}).eq("id",riga.id);
+    if(e2) console.error("Avviso inviato ma non registrato", e2);
+    closeModal(); showToast(`Mail inviata a ${to}`);
+  }catch(e){
+    console.error("Invio avviso dominio", e);
+    if(riga && esitoCerto) await sb.from(T).update(prima && prima.stato!=="errore" ? {stato:prima.stato, inviato_il:prima.inviato_il} : {stato:"errore", errore:String(e.message||e)}).eq("id",riga.id);
+    showToast((riga && !esitoCerto ? "Collegamento interrotto: controlla nella posta inviata se è partita" : "Mail non inviata: "+(e.message||"errore")));
+    btn.disabled = false; btn.textContent = "✉ Invia";
+  }
+  await loadDominiAvvisi();
+  if(currentView==="domini") renderDomini();
 }
 
 /* ---- Importazione dall'elenco SiteGround (copia-incolla o file CSV) ---- */
@@ -21180,7 +21234,7 @@ if("serviceWorker" in navigator){
 
 window.addEventListener("error",e=>{ try{ showToast("Errore: "+(e.message||"sconosciuto")); }catch(_){} });
 /* Etichetta versione (in basso a sinistra, piccola) per capire quale versione è aperta */
-(function(){ const d=document.createElement("div"); d.textContent="v. 30/12 16:45"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
+(function(){ const d=document.createElement("div"); d.textContent="v. 30/12 16:55"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
 
 /* Avviso "nuova versione disponibile": compare solo se la versione online cambia davvero (2 controlli di fila uguali) */
 (function(){
