@@ -2602,62 +2602,6 @@
   }
   .job-dropbox-status.ok{color:#24724A;background:#F1FAF5;}
   .job-dropbox-status.error{color:#A63A2F;background:#FFF4F2;}
-  .job-dropbox-folders{
-    display:grid;
-    grid-template-columns:repeat(3,minmax(0,1fr));
-    gap:8px;
-    padding:12px;
-    background:#fff;
-    border-bottom:1px solid #EDF1F5;
-  }
-  .job-dropbox-folder{
-    border:1px solid #DDE6F0;
-    background:#F8FAFC;
-    border-radius:12px;
-    padding:10px 9px;
-    font:inherit;
-    cursor:pointer;
-    text-align:left;
-    min-width:0;
-  }
-  .job-dropbox-folder:hover{border-color:#8EB0ED;background:#F4F8FF;}
-  .job-dropbox-folder.active{
-    border-color:#4D7DE8;
-    background:#EEF4FF;
-    box-shadow:0 0 0 2px rgba(77,125,232,.08);
-  }
-  .job-dropbox-folder{display:flex;align-items:center;gap:8px;}
-  .job-dropbox-folder .jdb-check{
-    flex:0 0 auto;width:24px;height:24px;border-radius:50%;
-    display:inline-flex;align-items:center;justify-content:center;
-    font-size:13px;font-weight:800;margin:0;
-    border:2px solid #CBD5E1;color:#CBD5E1;background:#fff;
-  }
-  .job-dropbox-folder[data-tone="red"] .jdb-check.has{background:#E5484D;border-color:#E5484D;color:#fff;}
-  .job-dropbox-folder[data-tone="yellow"] .jdb-check.has{background:#F5B800;border-color:#F5B800;color:#fff;}
-  .job-dropbox-folder[data-tone="green"] .jdb-check.has{background:#2FA66A;border-color:#2FA66A;color:#fff;}
-  .job-dropbox-folder[data-tone="red"] .jdb-check:not(.has){border-color:#F3B4B6;}
-  .job-dropbox-folder[data-tone="yellow"] .jdb-check:not(.has){border-color:#F4DC93;}
-  .job-dropbox-folder[data-tone="green"] .jdb-check:not(.has){border-color:#A9DDC3;}
-  .jdb-mv{border:1px solid #DDE6F0;background:#fff;border-radius:999px;padding:5px 10px 5px 8px;font:inherit;font-size:11.5px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:5px;color:#334155;}
-  .jdb-mv i{width:10px;height:10px;border-radius:50%;display:inline-block;}
-  .jdb-mv[data-tone="red"] i{background:#E5484D;}
-  .jdb-mv[data-tone="yellow"] i{background:#F5B800;}
-  .jdb-mv[data-tone="green"] i{background:#2FA66A;}
-  .jdb-mv:hover{background:#F4F8FF;border-color:#8EB0ED;}
-  .job-dropbox-folder strong{
-    display:block;
-    font-size:12.5px;
-    overflow:hidden;
-    text-overflow:ellipsis;
-    white-space:nowrap;
-  }
-  .job-dropbox-folder span{
-    display:block;
-    font-size:10.5px;
-    color:#7B8794;
-    margin-top:3px;
-  }
   .job-dropbox-files{
     background:#fff;
     min-height:86px;
@@ -2702,35 +2646,7 @@
     color:#7B8794;
     font-size:12.5px;
   }
-  .job-dropbox-upload{
-    display:none;
-    padding:12px 14px;
-    border-top:1px solid #EDF1F5;
-    background:#F8FAFC;
-  }
-  .job-dropbox-upload.open{display:block;}
-  .job-dropbox-upload-row{
-    display:grid;
-    grid-template-columns:minmax(0,1fr) 150px auto;
-    gap:8px;
-    align-items:center;
-  }
-  .job-dropbox-upload input,
-  .job-dropbox-upload select{
-    width:100%;
-    min-height:40px;
-    border:1px solid #DDE3EA;
-    border-radius:10px;
-    background:#fff;
-    font:inherit;
-    font-size:12.5px;
-    padding:7px 9px;
-  }
   @media(max-width:760px){
-    .job-dropbox-folders{grid-template-columns:repeat(3,minmax(0,1fr));}
-    .job-dropbox-folder{padding:8px 6px;gap:5px;}
-    .job-dropbox-folder strong{font-size:11px;}
-    .job-dropbox-upload-row{grid-template-columns:1fr;}
     .job-dropbox-file{grid-template-columns:1fr;}
   }
 </style>
@@ -7916,7 +7832,7 @@ async function downloadWhatsappMedia(rowId, btn){
     if(btn){ btn.disabled = false; btn.textContent = old; }
   }
 }
-/* Salva l'allegato ricevuto su WhatsApp nella cartella Dropbox dell'ordine (FILE RICEVUTI) */
+/* Salva l'allegato ricevuto su WhatsApp nella cartella Dropbox dell'ordine */
 function openWhatsappSaveToOrder(rowId, waId){
   const conv = whatsappConversationGroups().find(x=>x.waId===waId);
   const client = conv ? findClientByWhatsappPhone(conv.phone||conv.waId) : null;
@@ -7941,9 +7857,9 @@ async function saveWhatsappMediaToOrder(rowId, orderId){
   try{
     const {name, blob} = await fetchWhatsappMedia(rowId);
     await jobDropboxEnsureStructure(o.id);
-    const path = `${jobDropboxBasePath(o)}/FILE RICEVUTI/${jobDropboxFileName(o, name)}`;
+    const path = `${jobDropboxBasePath(o)}/${jobDropboxFileName(o, name)}`;
     await dropboxUploadBlob(path, blob);
-    showToast(`File salvato nell'ordine${o.numero?` #${o.numero}`:""} (Dropbox › FILE RICEVUTI)`);
+    showToast(`File salvato nell'ordine${o.numero?` #${o.numero}`:""} (Dropbox)`);
   }catch(err){
     console.error("Salva allegato WhatsApp nell'ordine", err);
     showToast(err?.message || "Impossibile salvare il file nell'ordine");
@@ -7988,7 +7904,7 @@ function createOrderFromWhatsapp(waId){
   newOrderForClient(client.id);
   pendingWhatsappOrderContext={waId:conv.waId, clientId:client.id};
 }
-/* Ordine creato da WhatsApp: i file ricevuti in chat finiscono in Dropbox > FILE RICEVUTI della scheda.
+/* Ordine creato da WhatsApp: i file ricevuti in chat finiscono in Dropbox della scheda.
    Si prendono documenti, foto e video arrivati dopo l'ordine precedente del cliente (massimo 30 giorni). */
 let pendingWhatsappOrderContext = null;
 function whatsappOrderMediaMessages(waId, order){
@@ -8009,9 +7925,8 @@ async function runWhatsappOrderMediaCopy(order, ctx){
   catch(err){ console.error("File WhatsApp nell'ordine", err); r={uploaded:0,total:0,error:String(err?.message||err)}; }
   if(r.uploaded>0){
     const failed=(r.total||0)-r.uploaded;
-    showToast(failed>0 ? `${r.uploaded}/${r.total} file WhatsApp copiati in Dropbox > FILE RICEVUTI` : `${r.uploaded} file WhatsApp copiat${r.uploaded===1?'o':'i'} in Dropbox > FILE RICEVUTI`);
-    jobDropboxUiState[order.id]={folder:"FILE RICEVUTI"};
-    try{ jobDropboxSelectFolder(order.id,"FILE RICEVUTI"); }catch(_){}
+    showToast(failed>0 ? `${r.uploaded}/${r.total} file WhatsApp copiati in Dropbox` : `${r.uploaded} file WhatsApp copiat${r.uploaded===1?'o':'i'} in Dropbox`);
+    jobDropboxRefresh(order.id);
   }else if(r.reason==="no_attachments"){
     showToast("Nessun file recente nella chat WhatsApp da copiare");
   }else{
@@ -8026,7 +7941,7 @@ async function copyWhatsappOrderMediaToDropbox(order, ctx){
   for(const m of msgs){
     try{
       const {name, blob}=await fetchWhatsappMedia(m.id);
-      await dropboxUploadBlob(`${jobDropboxBasePath(order)}/FILE RICEVUTI/${jobDropboxFileName(order, name)}`, blob);
+      await dropboxUploadBlob(`${jobDropboxBasePath(order)}/${jobDropboxFileName(order, name)}`, blob);
       uploaded++;
     }catch(err){ console.error("Copia file WhatsApp nell'ordine", m.id, err); }
   }
@@ -8643,8 +8558,8 @@ async function igSaveMediaDo(msgId,orderId){
   try{
     const {name,blob}=await igFetchMedia(a.url,a.type);
     await jobDropboxEnsureStructure(o.id);
-    await dropboxUploadBlob(`${jobDropboxBasePath(o)}/FILE RICEVUTI/${jobDropboxFileName(o,name)}`,blob);
-    showToast(`File salvato nell'ordine${o.numero?` #${o.numero}`:""} (Dropbox › FILE RICEVUTI)`);
+    await dropboxUploadBlob(`${jobDropboxBasePath(o)}/${jobDropboxFileName(o,name)}`,blob);
+    showToast(`File salvato nell'ordine${o.numero?` #${o.numero}`:""} (Dropbox)`);
   }catch(e){ console.error(e); showToast("Impossibile salvare il file: scaricalo e caricalo a mano nell'ordine"); }
 }
 function renderInstagram(){
@@ -8898,7 +8813,7 @@ async function openNoteAttachment(id){
   if(!a || !a.path) return;
   await dropboxDownloadFile(a.path, a.name || "allegato");
 }
-/* ---- Allegati di una mail: scarica e salva nell'ordine (Dropbox › FILE RICEVUTI) ---- */
+/* ---- Allegati di una mail: scarica e salva nell'ordine (Dropbox) ---- */
 const gmAttCache={};
 async function gmAttLoadInto(boxId,messageId,ctx){
   const box=document.getElementById(boxId); if(!box||!messageId) return;
@@ -8981,8 +8896,8 @@ async function gmAttSaveDo(messageId,i,orderId){
   try{
     const f=await fetchGmailAttachmentBlobByMeta(messageId,a);
     await jobDropboxEnsureStructure(o.id);
-    await dropboxUploadBlob(`${jobDropboxBasePath(o)}/FILE RICEVUTI/${jobDropboxFileName(o,f.filename||a.filename)}`,f.blob);
-    showToast(`File salvato nell'ordine${o.numero?` #${o.numero}`:""} (Dropbox › FILE RICEVUTI)`);
+    await dropboxUploadBlob(`${jobDropboxBasePath(o)}/${jobDropboxFileName(o,f.filename||a.filename)}`,f.blob);
+    showToast(`File salvato nell'ordine${o.numero?` #${o.numero}`:""} (Dropbox)`);
   }catch(e){ console.error(e); showToast(e?.message||"Impossibile salvare il file nell'ordine"); }
 }
 function openNoteFromGmail(){
@@ -13216,8 +13131,9 @@ setTimeout(()=>refreshDropboxConnectionStatus(false),0);
 
 /* ============ DROPBOX NELLA SCHEDA LAVORAZIONE ============ */
 const DROPBOX_ARCHIVE_START_DATE = "2026-10-01";
-const JOB_DROPBOX_SUBFOLDERS = ["FILE RICEVUTI","FILE DEFINITIVI","FILE DI STAMPA"];
-const jobDropboxUiState = {};
+/* Un solo elenco di file per ordine: i nuovi vanno direttamente nella cartella del cliente.
+   Le tre sottocartelle di prima non si creano più, ma i file che contengono restano visibili nell'elenco. */
+const JOB_DROPBOX_OLD_SUBFOLDERS = ["FILE RICEVUTI","FILE DEFINITIVI","FILE DI STAMPA"];
 
 function dropboxSafePathPart(value){
   return String(value||"")
@@ -13316,33 +13232,17 @@ function jobDropboxFileBelongs(o,fileName){
   if(tok===String(o?.numero||o?.id||"")) return true;
   return !(state.orders||[]).some(x=>x.id!==o?.id && String(x.numero||x.id)===tok);
 }
-function jobDropboxTone(name){
-  return name==="FILE RICEVUTI"?"red":name==="FILE DEFINITIVI"?"yellow":"green";
-}
-
-function jobDropboxSetBadge(orderId,folder,count){
-  const idx=JOB_DROPBOX_SUBFOLDERS.indexOf(folder);
-  const el=document.getElementById(`jdbCheck-${orderId}-${idx}`);
-  if(!el) return;
-  const has=count>0;
-  el.classList.toggle("has",has);
-  el.textContent=has?(count>9?"9+":String(count)):"·";
-  el.title=has?`${count} file`:"Nessun file";
-}
-
-async function jobDropboxCountBadges(orderId){
-  const o=findItem("orders",orderId);
-  if(!o) return;
-  for(const folder of JOB_DROPBOX_SUBFOLDERS){
-    try{
-      const data=await dropboxApi("files/list_folder",{path:`${jobDropboxBasePath(o)}/${folder}`,recursive:false,include_deleted:false});
-      jobDropboxSetBadge(orderId,folder,(data.entries||[]).filter(x=>x[".tag"]==="file" && jobDropboxFileBelongs(o,x.name)).length);
-    }catch(e){}
-  }
-}
-
-function jobDropboxCurrentFolder(orderId){
-  return jobDropboxUiState[orderId]?.folder || "FILE RICEVUTI";
+/* Tutti i file dell'ordine, dal più recente: quelli nella cartella del cliente e quelli nelle vecchie sottocartelle. */
+async function jobDropboxListFiles(o){
+  const base=jobDropboxBasePath(o);
+  const depth=base.split("/").length;
+  return (await dropboxListAll(base,true))
+    .filter(x=>{
+      if(x[".tag"]!=="file" || !jobDropboxFileBelongs(o,x.name)) return false;
+      const rel=String(x.path_display||x.path_lower||"").split("/").slice(depth);
+      return rel.length===1 || (rel.length===2 && JOB_DROPBOX_OLD_SUBFOLDERS.includes(rel[0].toUpperCase()));
+    })
+    .sort((a,b)=>String(b.client_modified||"").localeCompare(String(a.client_modified||"")) || String(a.name||"").localeCompare(String(b.name||""),"it"));
 }
 
 /* Il file caricato nella cartella dell'ordine tiene il suo nome originale
@@ -13384,34 +13284,15 @@ function renderJobDropboxBlock(o,c){
         </div>
         <div class="job-dropbox-actions">
           <button class="btn btn-outline btn-sm" onclick="jobDropboxRefresh('${o.id}')">↻ Aggiorna</button>
-          <button class="btn btn-primary btn-sm" onclick="jobDropboxToggleUpload('${o.id}')">+ Carica file</button>
+          <button class="btn btn-primary btn-sm" onclick="document.getElementById('jobDropboxFile-${o.id}').click()">+ Carica file</button>
+          <input id="jobDropboxFile-${o.id}" type="file" multiple style="display:none;" onchange="jobDropboxUpload('${o.id}')">
         </div>
       </div>
 
       <div id="jobDropboxStatus-${o.id}" class="job-dropbox-status">Preparazione cartella Dropbox…</div>
 
-      <div id="jobDropboxFolders-${o.id}" class="job-dropbox-folders">
-        ${JOB_DROPBOX_SUBFOLDERS.map((name,i)=>`
-          <button class="job-dropbox-folder ${i===0?'active':''}" data-job-dropbox-folder="${escapeHtml(name)}" data-tone="${jobDropboxTone(name)}"
-            title="${escapeHtml(name)}"
-            onclick="jobDropboxSelectFolder('${o.id}','${escapeHtml(name)}')">
-            <span class="jdb-check" id="jdbCheck-${o.id}-${i}">·</span>
-            <strong>${escapeHtml(name.replace("FILE ",""))}</strong>
-          </button>`).join("")}
-      </div>
-
       <div id="jobDropboxFiles-${o.id}" class="job-dropbox-files">
         <div class="job-dropbox-empty">Caricamento file…</div>
-      </div>
-
-      <div id="jobDropboxUpload-${o.id}" class="job-dropbox-upload">
-        <div class="job-dropbox-upload-row">
-          <input id="jobDropboxFile-${o.id}" type="file" multiple>
-          <select id="jobDropboxDest-${o.id}">
-            ${JOB_DROPBOX_SUBFOLDERS.map(name=>`<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("")}
-          </select>
-          <button class="btn btn-primary btn-sm" onclick="jobDropboxUpload('${o.id}')">Carica</button>
-        </div>
       </div>
     </div>`;
 }
@@ -13444,9 +13325,6 @@ async function jobDropboxEnsureStructure(orderId){
   const existing=await jobDropboxFindExistingClientFolder(clientsBase,c);
   const base=existing||`${clientsBase}/${cliente}`;
   if(!existing) await jobDropboxEnsureFolder(base);
-  for(const sub of JOB_DROPBOX_SUBFOLDERS){
-    await jobDropboxEnsureFolder(`${base}/${sub}`);
-  }
   jobDropboxResolvedBase[o.id]=base;
   if(c){ try{ localStorage.setItem(jobDropboxCacheKey(c.id,year,month),base); }catch(e){} }
   document.querySelectorAll(`#jobDropboxShell-${o.id} .job-dropbox-path`).forEach(el=>{ el.textContent=base; });
@@ -13584,8 +13462,7 @@ async function jobDropboxInit(orderId){
       status.className="job-dropbox-status ok";
       status.textContent="Cartella Dropbox pronta.";
     }
-    await jobDropboxLoad(orderId,jobDropboxCurrentFolder(orderId));
-    jobDropboxCountBadges(orderId);
+    await jobDropboxLoad(orderId);
   }catch(err){
     console.error("Dropbox ordine init",err);
     if(status){
@@ -13595,34 +13472,18 @@ async function jobDropboxInit(orderId){
   }
 }
 
-function jobDropboxSelectFolder(orderId,folder){
-  jobDropboxUiState[orderId]={...(jobDropboxUiState[orderId]||{}),folder};
-  document.querySelectorAll(`#jobDropboxFolders-${CSS.escape(orderId)} .job-dropbox-folder`).forEach(btn=>{
-    btn.classList.toggle("active",btn.dataset.jobDropboxFolder===folder);
-  });
-  const dest=document.getElementById(`jobDropboxDest-${orderId}`);
-  if(dest) dest.value=folder;
-  jobDropboxLoad(orderId,folder);
-}
-
-async function jobDropboxLoad(orderId,folder){
+async function jobDropboxLoad(orderId){
   const o=findItem("orders",orderId);
   const box=document.getElementById(`jobDropboxFiles-${orderId}`);
   if(!o || !box) return;
 
-  const selected=folder||"FILE RICEVUTI";
-  const path=`${jobDropboxBasePath(o)}/${selected}`;
   box.innerHTML=`<div class="job-dropbox-empty">Caricamento…</div>`;
 
   try{
-    const data=await dropboxApi("files/list_folder",{path,recursive:false,include_deleted:false});
-    const files=(data.entries||[]).filter(x=>x[".tag"]==="file" && jobDropboxFileBelongs(o,x.name))
-      .sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""),"it"));
-
-    jobDropboxSetBadge(orderId,selected,files.length);
+    const files=await jobDropboxListFiles(o);
 
     if(!files.length){
-      box.innerHTML=`<div class="job-dropbox-empty">Nessun file in “${escapeHtml(selected)}”.</div>`;
+      box.innerHTML=`<div class="job-dropbox-empty">Nessun file. Premi “+ Carica file” per aggiungerne.</div>`;
       return;
     }
 
@@ -13642,7 +13503,6 @@ async function jobDropboxLoad(orderId,folder){
             <button class="btn btn-outline btn-sm" onclick="jobDropboxDownloadEncoded('${safePath}','${safeName}')">Scarica</button>
             <button class="btn btn-outline btn-sm" title="Cambia il nome del file" data-path="${escapeHtml(file.path_display||file.path_lower||"")}" onclick="jobDropboxRenameOpen(this,'${orderId}','${safePath}','${safeName}')">✏️ Rinomina</button>
             <button class="btn btn-outline btn-sm" title="Elimina definitivamente" aria-label="Elimina definitivamente" style="border-color:var(--danger);color:var(--danger);" onclick="jobDropboxDelete('${orderId}','${safePath}','${safeName}')">🗑 Elimina</button>
-            ${JOB_DROPBOX_SUBFOLDERS.filter(f=>f!==selected).map(f=>`<button class="jdb-mv" data-tone="${jobDropboxTone(f)}" title="Copia anche in ${escapeHtml(f.replace("FILE ","").toLowerCase())}" onclick="jobDropboxMove('${orderId}','${safePath}','${safeName}','${escapeHtml(selected)}','${escapeHtml(f)}')">➜ <i></i>${escapeHtml(f.replace("FILE ",""))}</button>`).join("")}
           </div>
         </div>`;
     }).join("");
@@ -13715,7 +13575,7 @@ async function jobDropboxRename(orderId,fileRef,filePath,oldName,newName){
     showToast("Il nome inizia con il numero di un altro ordine: scegline uno diverso");
     return false;
   }
-  const dir=filePath.includes("/") ? filePath.slice(0,filePath.lastIndexOf("/")) : `${jobDropboxBasePath(o)}/${jobDropboxCurrentFolder(orderId)}`;
+  const dir=filePath.includes("/") ? filePath.slice(0,filePath.lastIndexOf("/")) : jobDropboxBasePath(o);
   const move=(from,to)=>dropboxApi("files/move_v2",{from_path:from,to_path:to,autorename:false});
   try{
     if(newName.toLowerCase()===oldName.toLowerCase()){
@@ -13756,7 +13616,7 @@ async function jobDropboxDelete(orderId,pathEnc,nameEnc){
     showToast(/non consentita/i.test(msg) ? "Eliminazione non ancora abilitata: aggiorna la funzione dropbox-api su Supabase" : "Non riesco a eliminare il file: "+(msg||"errore Dropbox"));
   }
 }
-/* Alla conversione di un lead in ordine, i suoi allegati passano nella cartella dell'ordine (FILE RICEVUTI). */
+/* Alla conversione di un lead in ordine, i suoi allegati passano nella cartella dell'ordine. */
 async function leadFilesToOrder(leadId,orderId,tentativo=0){
   try{
     const l=(state.leads||[]).find(x=>x.id===leadId); if(!l) return;
@@ -13768,7 +13628,7 @@ async function leadFilesToOrder(leadId,orderId,tentativo=0){
     for(const f of files){
       try{
         const from=await leadAttResolvePath(f);
-        const to=`${jobDropboxBasePath(o)}/FILE RICEVUTI/${jobDropboxFileName(o,f.name)}`;
+        const to=`${jobDropboxBasePath(o)}/${jobDropboxFileName(o,f.name)}`;
         try{
           await dropboxApi("files/move_v2",{from_path:from,to_path:to,autorename:true});
         }catch(e){
@@ -13785,79 +13645,44 @@ async function leadFilesToOrder(leadId,orderId,tentativo=0){
     if(spostati){
       l.richiesta=rest;
       await upsertOne("leads",l);
-      showToast(`${spostati} allegat${spostati>1?"i":"o"} spostat${spostati>1?"i":"o"} nell'ordine (File ricevuti)`);
+      showToast(`${spostati} allegat${spostati>1?"i":"o"} spostat${spostati>1?"i":"o"} nell'ordine`);
       jobDropboxRefresh(orderId);
     }
   }catch(err){ console.warn("leadFilesToOrder",err); }
 }
-async function jobDropboxMove(orderId,pathEnc,nameEnc,fromFolder,toFolder){
-  const o=findItem("orders",orderId);
-  if(!o) return;
-  const name=decodeURIComponent(nameEnc);
-  const base=jobDropboxBasePath(o);
-  try{
-    const fromPath=decodeURIComponent(pathEnc);
-    const toPath=`${base}/${toFolder}/${name}`;
-    let moved=false;
-    try{
-      showToast("Sposto il file…");
-      await dropboxApi("files/move_v2",{from_path:fromPath,to_path:toPath,autorename:true});
-      moved=true;
-    }catch(e){
-      console.warn("Spostamento Dropbox non disponibile, copio",e);
-    }
-    if(moved){
-      showToast(`Spostato in ${toFolder.replace("FILE ","").toLowerCase()}`);
-      jobDropboxRefresh(orderId);
-      return;
-    }
-    // Se la funzione Dropbox non permette di spostare, ripiego sulla copia (scarico e ricarico).
-    showToast("Copio il file…");
-    const blob=await dropboxFetchContent(fromPath);
-    await dropboxUploadBlob(toPath,blob);
-    showToast(`Copiato anche in ${toFolder.replace("FILE ","").toLowerCase()} (l'originale resta)`);
-    jobDropboxCountBadges(orderId);
-  }catch(err){
-    console.error("Dropbox copia",err);
-    showToast("Non riesco a copiare il file: "+(err?.message||"errore Dropbox"));
-  }
-}
-
 function jobDropboxRefresh(orderId){
-  jobDropboxLoad(orderId,jobDropboxCurrentFolder(orderId));
-  jobDropboxCountBadges(orderId);
+  return jobDropboxLoad(orderId);
 }
 
-function jobDropboxToggleUpload(orderId){
-  document.getElementById(`jobDropboxUpload-${orderId}`)?.classList.toggle("open");
-}
-
+/* Parte appena si scelgono i file: niente cartella da indicare. */
 async function jobDropboxUpload(orderId){
   const o=findItem("orders",orderId);
   const input=document.getElementById(`jobDropboxFile-${orderId}`);
-  const dest=document.getElementById(`jobDropboxDest-${orderId}`);
   const files=Array.from(input?.files||[]);
-  if(!o || !files.length){ showToast("Scegli almeno un file da caricare"); return; }
+  if(input) input.value="";
+  if(!o || !files.length) return;
 
-  const folder=dest?.value||"FILE RICEVUTI";
   let ok=0, errors=[];
+  try{
+    if(!jobDropboxResolvedBase[o.id]) await jobDropboxEnsureStructure(orderId);
+  }catch(err){
+    console.error("Dropbox ordine upload",err);
+    showToast("File non caricati: "+(err?.message||"errore Dropbox"));
+    return;
+  }
   for(let i=0;i<files.length;i++){
     const file=files[i];
     showToast(`Carico ${i+1} di ${files.length}…`);
     try{
-      await dropboxUploadBlob(`${jobDropboxBasePath(o)}/${folder}/${jobDropboxFileName(o,file.name)}`,file);
+      await dropboxUploadBlob(`${jobDropboxBasePath(o)}/${jobDropboxFileName(o,file.name)}`,file);
       ok++;
     }catch(err){
       console.error("Dropbox ordine upload",err);
       errors.push(file.name+": "+(err?.message||"errore"));
     }
   }
-  if(ok){
-    input.value="";
-    jobDropboxUiState[orderId]={...(jobDropboxUiState[orderId]||{}),folder};
-    jobDropboxSelectFolder(orderId,folder);
-  }
-  showToast(errors.length ? `Caricati ${ok} di ${files.length}. Errore: ${errors[0]}` : (ok>1?`${ok} file caricati in ${folder}`:`File caricato in ${folder}`));
+  if(ok) jobDropboxRefresh(orderId);
+  showToast(errors.length ? `Caricati ${ok} di ${files.length}. Errore: ${errors[0]}` : (ok>1?`${ok} file caricati`:"File caricato"));
 }
 
 function jobDropboxDownloadEncoded(pathEncoded,nameEncoded){
@@ -14175,11 +14000,10 @@ async function addOrderInner(){
       const failed=(gmailDropboxResult.total||0)-gmailDropboxResult.uploaded;
       showToast(
         failed>0
-          ? `${gmailDropboxResult.uploaded}/${gmailDropboxResult.total} allegati copiati in Dropbox > FILE RICEVUTI`
-          : `${gmailDropboxResult.uploaded} allegat${gmailDropboxResult.uploaded===1?'o':'i'} copiati in Dropbox > FILE RICEVUTI`
+          ? `${gmailDropboxResult.uploaded}/${gmailDropboxResult.total} allegati copiati in Dropbox`
+          : `${gmailDropboxResult.uploaded} allegat${gmailDropboxResult.uploaded===1?'o':'i'} copiati in Dropbox`
       );
-      jobDropboxUiState[savedOrder.id]={folder:"FILE RICEVUTI"};
-      try{ jobDropboxSelectFolder(savedOrder.id,"FILE RICEVUTI"); }catch(_){}
+      jobDropboxRefresh(savedOrder.id);
     }else if(gmailDropboxResult?.reason==="dropbox_not_connected"){
       showToast("Dropbox non collegato: allegati mail non copiati");
     }else if(gmailDropboxResult?.reason==="no_attachments"){
@@ -20003,7 +19827,7 @@ function renderGmailActionButtons(messageId){
     </button>
 
     <button id="gmail-btn-order" class="btn btn-outline"
-      onclick="gmailOrderAction('${messageId}')" title="Gli allegati ricevuti verranno copiati automaticamente in Dropbox > FILE RICEVUTI">
+      onclick="gmailOrderAction('${messageId}')" title="Gli allegati ricevuti verranno copiati automaticamente in Dropbox">
       ${f.orderGenerated?'ORDINE EFFETTUATO':'NUOVO CLIENTE + ORDINE'}
     </button>
   `;
@@ -20650,7 +20474,7 @@ function createOrderFromGmail(){
   }
 
   // Questo contesto viene consumato SOLO alla creazione dell'ordine.
-  // Serve per copiare gli allegati della mail in Dropbox > FILE RICEVUTI.
+  // Serve per copiare gli allegati della mail in Dropbox.
   pendingGmailOrderMessageId = m.id || gmailSelectedId || null;
   pendingGmailOrderContext = {
     messageId: m.id || gmailSelectedId || null,
@@ -20906,7 +20730,7 @@ async function copyGmailOrderAttachmentsToDropbox(order,ctx){
   }
 
   await jobDropboxEnsureStructure(order.id);
-  const targetBase=`${jobDropboxBasePath(order)}/FILE RICEVUTI`;
+  const targetBase=jobDropboxBasePath(order);
 
   let uploaded=0;
   const errors=[];
@@ -20933,8 +20757,7 @@ async function copyGmailOrderAttachmentsToDropbox(order,ctx){
   return {
     uploaded,
     total:attachments.length,
-    errors,
-    targetFolder:"FILE RICEVUTI"
+    errors
   };
 }
 
@@ -21234,7 +21057,7 @@ if("serviceWorker" in navigator){
 
 window.addEventListener("error",e=>{ try{ showToast("Errore: "+(e.message||"sconosciuto")); }catch(_){} });
 /* Etichetta versione (in basso a sinistra, piccola) per capire quale versione è aperta */
-(function(){ const d=document.createElement("div"); d.textContent="v. 30/12 16:55"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
+(function(){ const d=document.createElement("div"); d.textContent="v. 30/12 18:10"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
 
 /* Avviso "nuova versione disponibile": compare solo se la versione online cambia davvero (2 controlli di fila uguali) */
 (function(){
@@ -21346,7 +21169,7 @@ function openCompletedOrderSheet(orderId){
       <div class="completed-sheet-files-head">
         <div>
           <h3>File Dropbox</h3>
-          <p class="section-help" style="margin-bottom:0;">File collegati a questa lavorazione, suddivisi per cartella.</p>
+          <p class="section-help" style="margin-bottom:0;">File collegati a questa lavorazione.</p>
         </div>
         <span id="completedSheetDropboxStatus" class="completed-sheet-db-status ${dropboxIsConnected()?'ok':''}">
           ${dropboxIsConnected()?'Dropbox collegato':'Dropbox non collegato'}
@@ -21455,33 +21278,14 @@ async function completedSheetLoadDropboxFiles(orderId){
     // Per i nuovi ordini crea solo la struttura cronologica concordata.
     await jobDropboxEnsureStructure(orderId);
 
-    const base=jobDropboxBasePath(o);
-    const groups=[];
-
-    for(const folder of JOB_DROPBOX_SUBFOLDERS){
-      try{
-        const data=await dropboxApi("files/list_folder",{
-          path:`${base}/${folder}`,
-          recursive:false,
-          include_deleted:false
-        });
-        const files=(data.entries||[])
-          .filter(x=>x[".tag"]==="file")
-          .sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""),"it"));
-        groups.push({folder,files});
-      }catch(err){
-        console.error("Dropbox scheda laterale folder",folder,err);
-        groups.push({folder,files:[]});
-      }
-    }
+    const files=await jobDropboxListFiles(o);
 
     if(status){
       status.className="completed-sheet-db-status ok";
       status.textContent="Dropbox collegato";
     }
 
-    const total=groups.reduce((sum,g)=>sum+g.files.length,0);
-    if(!total){
+    if(!files.length){
       container.innerHTML=`
         <div class="completed-sheet-db-loading">
           Nessun file ancora presente per questa lavorazione.<br>
@@ -21490,13 +21294,13 @@ async function completedSheetLoadDropboxFiles(orderId){
       return;
     }
 
-    container.innerHTML=groups.map(group=>`
+    container.innerHTML=`
       <div class="completed-sheet-db-group">
         <div class="completed-sheet-db-group-title">
-          <span>📁 ${escapeHtml(group.folder)}</span>
-          <span class="completed-sheet-db-count">${group.files.length}</span>
+          <span>📁 File dell'ordine</span>
+          <span class="completed-sheet-db-count">${files.length}</span>
         </div>
-        ${group.files.length ? group.files.map(file=>{
+        ${files.map(file=>{
           const path=file.path_lower||file.path_display||"";
           const fileRef=file.id||path;
           const encodedPath=dropboxEncAttr(fileRef);
@@ -21517,9 +21321,8 @@ async function completedSheetLoadDropboxFiles(orderId){
                   onclick="jobDropboxDownloadEncoded('${encodedPath}','${encodedName}')">Scarica</button>
               </div>
             </div>`;
-        }).join("") : `<div class="completed-sheet-db-empty">Nessun file.</div>`}
-      </div>
-    `).join("");
+        }).join("")}
+      </div>`;
   }catch(err){
     console.error("Caricamento Dropbox scheda laterale",err);
     if(status){
