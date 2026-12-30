@@ -18932,6 +18932,7 @@ async function loadDomini(){
       if(!e2){ dominiState.push(...locali); dominiLocalWrite([]); }
     } else dominiLocalWrite([]);
     dominiSubscribe();
+    await loadDominiAvvisi();
   }catch(e){
     DOMINI_DB = false;
     dominiState = dominiLocalRead();
@@ -19020,6 +19021,93 @@ function dominiInScadenza(){ return dominiState.filter(x=>{ const k=dominiStato(
 function dominiDaFatturare(){ return dominiState.filter(x=>x.daFatturare); }
 function dominiBadgeCount(){ return dominiLoaded ? dominiInScadenza().length : 0; }
 
+/* ---- Avvisi automatici ai clienti ----
+   Ogni mattina la funzione Supabase "domini-avvisi" scrive ai clienti con un dominio che scade entro N giorni,
+   una sola volta per dominio e scadenza. Qui si accende/spegne, si cambia il testo e si vede cosa è partito. */
+let dominiAvvisiCfg = null;
+let dominiAvvisi = [];
+async function loadDominiAvvisi(){
+  try{
+    const [a,b] = await Promise.all([sb.from("domini_avvisi_config").select("*").eq("id","unica").maybeSingle(), sb.from("domini_avvisi").select("*")]);
+    if(a.error) throw a.error;
+    if(b.error) throw b.error;
+    dominiAvvisiCfg = a.data; dominiAvvisi = b.data||[];
+  }catch(e){ console.warn("Avvisi domini non disponibili", e); dominiAvvisiCfg = null; dominiAvvisi = []; }
+}
+function dominioAvviso(x){ return dominiAvvisi.find(a=>a.dominio_id===x.id && a.scadenza===x.scadenza); }
+function dominioCliente(x){ return x.clientId ? (state.clients||[]).find(c=>c.id===x.clientId) : null; }
+function dominioAvvisoHTML(x){
+  if(!dominiAvvisiCfg || x.interno || x.dismesso) return "";
+  const a = dominioAvviso(x), riga = (t,col)=>`<div style="font-size:12px;font-weight:600;color:${col};">${t}</div>`;
+  if(a && a.stato==="inviato") return riga(`✉ Avvisato il ${escapeHtml(formatDateTimeIt(a.inviato_il))}`,"var(--ok)");
+  if(a && a.stato==="errore") return riga("✉ Avviso non partito, riprova domattina","var(--danger)");
+  if(a) return riga("✉ Avviso da controllare nella posta inviata","var(--warn)");
+  const g = dominiGiorni(x.scadenza); if(g===null || g<0) return "";
+  const cl = dominioCliente(x);
+  if(!cl) return riga("✉ Nessun avviso: cliente da collegare","var(--warn)");
+  if(!cl.email) return riga("✉ Nessun avviso: manca l'email del cliente","var(--warn)");
+  if(!dominiAvvisiCfg.attivo) return "";
+  if(g<=dominiAvvisiCfg.giorni) return riga("✉ Avviso al prossimo invio (mattina)","var(--muted)");
+  const [y,m,d] = x.scadenza.split("-").map(Number);
+  return riga(`✉ Avviso il ${fmtDate(localIso(new Date(y,m-1,d-dominiAvvisiCfg.giorni)))}`,"var(--muted)");
+}
+function dominiAvvisiCardHTML(){
+  const c = dominiAvvisiCfg; if(!c) return "";
+  return `<div class="card" style="margin-bottom:14px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;border-left:4px solid ${c.attivo?"var(--ok)":"var(--border)"};">
+    <div style="min-width:0;flex:1 1 320px;"><strong>✉ Avvisi automatici ai clienti: <span style="color:${c.attivo?"var(--ok)":"var(--danger)"};">${c.attivo?"ATTIVI":"SPENTI"}</span></strong>
+      <p class="helptext" style="margin:4px 0 0;">${c.giorni} giorni prima della scadenza il cliente riceve una mail che gli chiede se vuole rinnovare. Parte la mattina, una volta sola per scadenza. Le risposte arrivano nella posta.</p></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-outline btn-sm" onclick="openDominiAvvisi()">✎ Testo della mail</button><button class="btn ${c.attivo?"btn-outline":"btn-primary"} btn-sm" onclick="dominiAvvisiToggle()">${c.attivo?"Spegni":"Attiva"}</button></div>
+  </div>`;
+}
+function dominiAvvisiProssimi(){
+  return dominiState.filter(x=>{ const g=dominiGiorni(x.scadenza), cl=dominioCliente(x), a=dominioAvviso(x);
+    return !x.interno && !x.dismesso && g!==null && g>=0 && g<=dominiAvvisiCfg.giorni && cl && cl.email && (!a || a.stato==="errore"); });
+}
+async function dominiAvvisiSalva(campi){
+  const {data,error} = await sb.from("domini_avvisi_config").update(Object.assign({aggiornato_il:new Date().toISOString()},campi)).eq("id","unica").select().maybeSingle();
+  if(error || !data){ console.error("Avvisi domini", error); showToast("Errore nel salvataggio: riprova"); return false; }
+  dominiAvvisiCfg = data; if(currentView==="domini") renderDomini(); return true;
+}
+function dominiAvvisiToggle(){
+  if(dominiAvvisiCfg.attivo){ dominiAvvisiSalva({attivo:false}).then(ok=>{ if(ok) showToast("Avvisi spenti"); }); return; }
+  const pr = dominiAvvisiProssimi();
+  askConfirm(`Da ora le mail partono da sole ogni mattina.${pr.length?`<br><br><b>Al prossimo invio riceveranno la mail:</b><br>${pr.map(x=>`${escapeHtml(x.dominio)} → ${escapeHtml(dominioCliente(x).email)}`).join("<br>")}`:""}`,
+    async ()=>{ if(await dominiAvvisiSalva({attivo:true})) showToast("Avvisi attivati"); }, {title:"Attivare gli avvisi ai clienti?", confirmText:"Sì, attiva"});
+}
+function openDominiAvvisi(){
+  const c = dominiAvvisiCfg; if(!c) return;
+  document.getElementById("modalBody").innerHTML = `
+    <button class="close-x" onclick="closeModal()">×</button>
+    <h2 style="margin-bottom:14px;">Mail per i domini in scadenza</h2>
+    <div class="form-grid">
+      <div class="field"><label>Giorni prima della scadenza</label><input id="da-giorni" type="number" min="1" max="60" value="${c.giorni}"></div>
+      <div class="field" style="grid-column:1/-1;"><label>Oggetto</label><input id="da-oggetto" value="${escapeHtml(c.oggetto)}"></div>
+      <div class="field" style="grid-column:1/-1;"><label>Testo</label><textarea id="da-testo" rows="14">${escapeHtml(c.testo)}</textarea>
+        <span class="helptext" style="margin:4px 0 0;">Le parole tra parentesi graffe si riempiono da sole: {saluto}, {dominio}, {scadenza}, {prezzo}. Se il prezzo non è inserito, la riga con {prezzo} non compare. Saluti e firma con logo si aggiungono da soli.</span></div>
+    </div>
+    <div class="form-actions" style="margin-top:14px;">
+      <button class="btn btn-primary" onclick="dominiAvvisiSalvaForm(false)">Salva</button>
+      <button class="btn btn-outline" onclick="dominiAvvisiSalvaForm(true)">Salva e mandami una prova</button>
+    </div>`;
+  document.getElementById("modalBackdrop").classList.add("open");
+}
+async function dominiAvvisiSalvaForm(prova){
+  const giorni = Math.round(Number(document.getElementById("da-giorni").value));
+  const oggetto = document.getElementById("da-oggetto").value.trim(), testo = document.getElementById("da-testo").value.trim();
+  if(!(giorni>=1 && giorni<=60)){ showToast("I giorni devono essere tra 1 e 60"); return; }
+  if(!oggetto || !testo){ showToast("Oggetto e testo sono obbligatori"); return; }
+  if(!await dominiAvvisiSalva({giorni,oggetto,testo})) return;
+  if(!prova){ closeModal(); showToast("Salvato"); return; }
+  try{
+    const es = dominiState.filter(x=>!x.interno && !x.dismesso && dominioCliente(x) && dominiGiorni(x.scadenza)>=0).sort((a,b)=>String(a.scadenza).localeCompare(String(b.scadenza)))[0];
+    const {data:sd} = await sb.auth.getSession();
+    const r = await fetch(`${SUPABASE_URL}/functions/v1/domini-avvisi`,{method:"POST",headers:{"Authorization":`Bearer ${sd?.session?.access_token||""}`,"apikey":SUPABASE_KEY,"Content-Type":"application/json"},body:JSON.stringify({azione:"prova",dominioId:es?es.id:""})});
+    const d = await r.json().catch(()=>({}));
+    if(!r.ok) throw new Error(d.error||`Errore ${r.status}`);
+    showToast(`Prova inviata a ${d.a}`);
+  }catch(e){ showToast("Prova non inviata: "+(e.message||"errore")); }
+}
+
 /* ---- Vista principale ---- */
 function renderDomini(){
   const root = document.getElementById("view-domini"); if(!root) return;
@@ -19059,6 +19147,7 @@ function renderDomini(){
       <div class="card stat"><p class="stat-label">Domini attivi</p><p class="stat-value">${attivi.length}</p><p class="stat-sub">su ${dominiState.length} totali</p></div>
       <div class="card stat"><p class="stat-label">Costo annuo SiteGround</p><p class="stat-value">${fmtMoney(costoAnno)}</p><p class="stat-sub">ai clienti ${fmtMoney(prezzoAnno)}${senzaPrezzo?` · <span style="color:var(--warn);">${senzaPrezzo} senza prezzo</span>`:""}</p></div>
     </div>
+    ${dominiAvvisiCardHTML()}
     <div class="card" style="margin-bottom:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;">
       <div style="display:flex;gap:6px;flex-wrap:wrap;">${chip("attivi","Attivi")}${chip("scadenza","In scadenza")}${chip("fatturare","Da fatturare")}${chip("dismessi","Non si rinnovano")}${chip("tutti","Tutti")}</div>
       <input id="dominiSearchInput" placeholder="Cerca dominio o cliente…" value="${escapeHtml(dominiSearch)}" oninput="dominiSearch=this.value;dominiRenderKeepFocus()" style="max-width:260px;">
@@ -19074,7 +19163,7 @@ function renderDomini(){
               <td><a href="#" onclick="event.preventDefault();openDominioForm('${x.id}')" style="font-weight:700;">${escapeHtml(x.dominio)}</a><div class="lr-sub">${escapeHtml(x.tipo||"Dominio")}${x.rinnovoAuto?" · rinnovo automatico":""}</div></td>
               <td>${x.interno ? `<span style="color:var(--muted);font-weight:600;">Uso interno</span>` : cl ? `<a href="#" onclick="event.preventDefault();openClientHistory('${cl.id}')">${escapeHtml(clientDisplayName(cl))}</a>` : `<span style="color:var(--warn);">da collegare</span>`}</td>
               <td>${fmtDate(x.scadenza)}</td>
-              <td><span style="font-weight:700;color:${st.color};">${st.label}</span>${x.daFatturare?`<div style="font-weight:700;color:var(--accent);font-size:12px;">● Da fatturare ${fmtMoney(x.daFatturareImporto ?? x.prezzo)}</div>`:""}</td>
+              <td><span style="font-weight:700;color:${st.color};">${st.label}</span>${x.daFatturare?`<div style="font-weight:700;color:var(--accent);font-size:12px;">● Da fatturare ${fmtMoney(x.daFatturareImporto ?? x.prezzo)}</div>`:""}${dominioAvvisoHTML(x)}</td>
               <td>${x.costo!==undefined && x.costo!=="" ? fmtMoney(x.costo) : "—"}</td>
               <td>${x.interno ? "—" : x.prezzo!==undefined && x.prezzo!=="" ? fmtMoney(x.prezzo) : `<a href="#" onclick="event.preventDefault();openDominioForm('${x.id}')" style="color:var(--warn);">da inserire</a>`}</td>
               <td style="white-space:nowrap;">${dominiAzioniHTML(x)}</td>
@@ -21091,7 +21180,7 @@ if("serviceWorker" in navigator){
 
 window.addEventListener("error",e=>{ try{ showToast("Errore: "+(e.message||"sconosciuto")); }catch(_){} });
 /* Etichetta versione (in basso a sinistra, piccola) per capire quale versione è aperta */
-(function(){ const d=document.createElement("div"); d.textContent="v. 29/12 11:35"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
+(function(){ const d=document.createElement("div"); d.textContent="v. 30/12 16:45"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
 
 /* Avviso "nuova versione disponibile": compare solo se la versione online cambia davvero (2 controlli di fila uguali) */
 (function(){
