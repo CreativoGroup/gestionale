@@ -10614,6 +10614,7 @@ function openClientHistory(clientId){
     <div class="form-actions" style="margin-bottom:18px;flex-wrap:wrap;">
       <button class="btn btn-primary btn-sm" onclick="newOrderForClient('${c.id}')">+ NUOVO ORDINE</button>
       <button class="btn btn-outline btn-sm" onclick="newQuoteForClient('${c.id}')">+ PREVENTIVO</button>
+      ${currentUser&&currentUser.role==="admin"&&dominiLoaded?`<button class="btn btn-outline btn-sm" onclick="openDominioForm('','${c.id}')">+ DOMINIO</button>`:""}
       <button class="btn btn-outline btn-sm" onclick="openEditClient('${c.id}')">Modifica anagrafica</button>
       <button class="btn btn-outline btn-sm" onclick="openMergeClientPicker('${c.id}')" title="Unisci con un cliente doppione">UNISCI DOPPIONE</button>
       ${waMePhone(c.telefono)?`<button class="btn btn-outline btn-sm" onclick="openClientWhatsapp('${c.id}')">WHATSAPP</button>`:""}
@@ -10622,6 +10623,7 @@ function openClientHistory(clientId){
         : `<button class="btn btn-outline btn-sm" onclick="setClientDropboxFolder('${c.id}')">COLLEGA DROPBOX</button>`}
     </div>
     ${(()=>{const dovuto=orders.filter(o=>!o.daFatturare && !o.fatturato).reduce((t,o)=>t+Math.max(0,orderSaldo(o)),0); return dovuto>0.005 ? `<div style="margin:0 0 14px;padding:10px 14px;border-radius:12px;background:#FFF1EE;color:var(--danger);font-weight:800;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;"><span>Da incassare in totale: ${fmtMoney(dovuto)}</span><span style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-primary btn-sm" onclick="printClientStatement('${c.id}')" title="Resoconto da stampare o salvare in PDF">CREA RESOCONTO</button>${waMePhone(c.telefono)?`<button class="btn btn-outline btn-sm" onclick="sendClientStatementWhatsapp('${c.id}')" title="Manda il riepilogo come messaggio WhatsApp">RESOCONTO SU WHATSAPP</button>`:""}</span></div>` : "";})()}
+    ${dominiSchedaClienteHTML(c.id)}
     <h3>Storico ordini</h3>
     ${orders.length ? orders.map(o=>`
       <div class="list-row" onclick="openJobCard('${o.id}')">
@@ -19102,16 +19104,31 @@ function dominiIndovinaCliente(dominio){
 }
 
 /* ---- Scheda dominio (nuovo / modifica) ---- */
-function openDominioForm(id){
+/* Domini del cliente, dentro la sua scheda */
+function dominiSchedaClienteHTML(clientId){
+  if(!currentUser || currentUser.role!=="admin" || !dominiLoaded) return "";
+  const l = dominiState.filter(x=>x.clientId===clientId).sort((a,b)=>String(a.scadenza||"").localeCompare(String(b.scadenza||"")));
+  if(!l.length) return "";
+  return `<h3>Domini</h3>${l.map(x=>{ const st = dominiStato(x); return `
+      <div class="list-row" title="Apri la scheda del dominio" onclick="openDominioForm('${x.id}','${clientId}')">
+        <div style="min-width:0;"><div class="lr-main">🌐 ${escapeHtml(x.dominio)}</div><div class="lr-sub">scadenza ${fmtDate(x.scadenza)}${Number(x.prezzo)>0?` · ${fmtMoney(x.prezzo)} all'anno`:" · prezzo da inserire"}</div></div>
+        <span style="font-weight:700;font-size:13px;color:${st.color};">${st.label}</span>
+      </div>`; }).join("")}`;
+}
+/* daCliente: aperta dalla scheda di un cliente, a cui si torna dopo Salva o Annulla */
+let dominioPoiMail = ""; /* dominio per cui, dopo Salva, si passa alla mail */
+function openDominioForm(id, daCliente){
+  dominioPoiMail = "";
+  const chiudi = daCliente ? `openClientHistory('${daCliente}')` : "closeModal()";
   const x = id ? dominiFind(id) : null;
   const storico = (x && x.storico) || [];
   document.getElementById("modalBody").innerHTML = `
-    <button class="close-x" onclick="closeModal()">×</button>
+    <button class="close-x" onclick="${chiudi}">×</button>
     <h2 style="margin-bottom:14px;">${x?"Modifica dominio":"Nuovo dominio"}</h2>
     <div class="form-grid">
       <div class="field"><label>Dominio *</label><input id="dm-dominio" placeholder="es. nomecliente.it" value="${escapeHtml(x?x.dominio:"")}" ${x?"":`oninput="dominioSuggerisciCliente()"`}></div>
       <div class="field"><label>Tipo</label><select id="dm-tipo">${DOMINI_TIPI.map(t=>`<option ${((x&&x.tipo)||"Dominio")===t?"selected":""}>${t}</option>`).join("")}</select></div>
-      <div class="field" style="grid-column:1/-1;"><label>Cliente</label><select id="dm-cliente">${dominiClientOptions(x?x.clientId:"")}</select>
+      <div class="field" style="grid-column:1/-1;"><label>Cliente</label><select id="dm-cliente" ${daCliente?`data-touched="1"`:""}>${dominiClientOptions(x?x.clientId:(daCliente||""))}</select>
         <span class="helptext" style="margin:4px 0 0;">Il cliente a cui rifatturi il rinnovo.</span></div>
       <div class="field"><label>Scadenza</label><input id="dm-scadenza" type="date" value="${escapeHtml(x?x.scadenza||"":"")}"></div>
       <div class="field"><label>Rinnovo automatico su SiteGround</label><select id="dm-auto"><option value="0" ${x&&x.rinnovoAuto?"":"selected"}>No</option><option value="1" ${x&&x.rinnovoAuto?"selected":""}>Sì</option></select></div>
@@ -19127,8 +19144,8 @@ function openDominioForm(id){
       ${[...storico].reverse().map(s=>`<tr><td>${fmtDate(s.data)}</td><td>${fmtDate(s.nuovaScadenza)}</td><td>${fmtMoney(s.costo)}</td><td>${fmtMoney(s.prezzo)}</td><td>${s.credito?"nei crediti":s.fatturato?`✓ ${fmtDate(s.fatturatoIl)}`:"da fare"}</td></tr>`).join("")}
       </tbody></table></div>` : ""}
     <div class="form-actions" style="margin-top:18px;">
-      <button class="btn btn-primary" onclick="salvaDominioForm('${x?x.id:""}')">Salva</button>
-      <button class="btn btn-outline" onclick="closeModal()">Annulla</button>
+      <button class="btn btn-primary" onclick="salvaDominioForm('${x?x.id:""}','${daCliente||""}')">Salva</button>
+      <button class="btn btn-outline" onclick="${chiudi}">Annulla</button>
       ${x ? `<button class="btn btn-ghost" style="color:var(--danger);margin-left:auto;" onclick="eliminaDominio('${x.id}')">🗑 Elimina</button>` : ""}
     </div>`;
   document.getElementById("modalBackdrop").classList.add("open");
@@ -19139,7 +19156,7 @@ function dominioSuggerisciCliente(){
   sel.value = id || "";
   sel.onchange = ()=>{ sel.dataset.touched = "1"; };
 }
-async function salvaDominioForm(id){
+async function salvaDominioForm(id, daCliente){
   const grezzo = document.getElementById("dm-dominio").value.trim();
   const dominio = /\s/.test(grezzo) ? grezzo : dominiNorm(grezzo);
   if(!dominio){ showToast("Inserisci il nome del dominio"); return; }
@@ -19163,7 +19180,7 @@ async function salvaDominioForm(id){
   const df = document.getElementById("dm-dafatt");
   if(df){ x.daFatturare = df.checked; if(!df.checked) delete x.daFatturareImporto; }
   if(!prev) x.creatoIl = new Date().toISOString();
-  if(await saveDominio(x)){ closeModal(); renderNav(); showToast("Dominio salvato"); }
+  if(await saveDominio(x)){ const poi = dominioPoiMail; dominioPoiMail = ""; closeModal(); renderNav(); if(poi===x.id && dominioCliente(x) && !x.interno && !x.dismesso){ dominioAvvisaCliente(x.id, true); return; } if(daCliente) openClientHistory(daCliente); showToast("Dominio salvato"); }
 }
 function eliminaDominio(id){
   const x = dominiFind(id); if(!x) return;
@@ -19251,10 +19268,15 @@ function dominioRiempiTesto(tpl, x, cl){
   const v = {saluto: nome?`Buongiorno ${nome},`:"Buongiorno,", dominio:x.dominio||"", scadenza:fmtDate(x.scadenza), prezzo:fmtMoney(p)};
   return String(tpl||"").split("\n").filter(l=>p>0 || !l.includes("{prezzo}")).join("\n").replace(/\{(saluto|dominio|scadenza|prezzo)\}/g,(_,k)=>v[k]);
 }
-function dominioAvvisaCliente(id){
+function dominioAvvisaCliente(id, senzaPrezzo){
   const x = dominiFind(id); if(!x) return;
   const cl = dominioCliente(x);
-  if(!cl){ openDominioForm(id); showToast("Prima collega il cliente a questo dominio"); return; }
+  if(!cl){ openDominioForm(id); dominioPoiMail = id; showToast("Prima collega il cliente a questo dominio"); return; }
+  if(!senzaPrezzo && (x.prezzo===undefined || x.prezzo===null || x.prezzo==="")){
+    openDominioForm(id); dominioPoiMail = id;
+    const pr = document.getElementById("dm-prezzo"); if(pr){ pr.style.borderColor = "var(--accent)"; pr.focus(); }
+    showToast("Inserisci il prezzo al cliente e premi Salva: poi si apre la mail"); return;
+  }
   if(!cl.email){ showToast("Il cliente non ha un'email in anagrafica: aggiungila nella sua scheda"); return; }
   if(!x.scadenza){ openDominioForm(id); showToast("Prima inserisci la scadenza"); return; }
   if(!dominiAvvisiCfg){ showToast("Testo della mail non disponibile: ricarica la pagina"); return; }
@@ -19488,7 +19510,7 @@ function dominiDashboardCard(){
   const riga = x => {
     const st = dominiStato(x);
     return `<div class="list-row" style="cursor:default;align-items:center;">
-      <div style="min-width:0;"><div class="lr-main">${escapeHtml(x.dominio)}</div><div class="lr-sub">${x.interno?"uso interno":escapeHtml(x.clientId?clientName(x.clientId):"cliente non collegato")} · scadenza ${fmtDate(x.scadenza)}</div></div>
+      <div style="min-width:0;flex:1;cursor:pointer;" title="Apri la scheda del dominio" onclick="openDominioForm('${x.id}')"><div class="lr-main">${escapeHtml(x.dominio)}</div><div class="lr-sub">${x.interno?"uso interno":escapeHtml(x.clientId?clientName(x.clientId):"cliente non collegato")} · scadenza ${fmtDate(x.scadenza)}</div></div>
       <div style="display:flex;align-items:center;gap:10px;flex-shrink:0;">
         <span style="font-weight:700;color:${x.daFatturare&&st.k==="attivo"?"var(--accent)":st.color};font-size:13px;">${x.daFatturare&&st.k==="attivo"?`Da fatturare ${fmtMoney(x.daFatturareImporto ?? x.prezzo)}`:st.label}</span>
         ${dominiAzioniHTML(x, true)}
@@ -21150,7 +21172,7 @@ if("serviceWorker" in navigator){
 
 window.addEventListener("error",e=>{ try{ showToast("Errore: "+(e.message||"sconosciuto")); }catch(_){} });
 /* Etichetta versione (in basso a sinistra, piccola) per capire quale versione è aperta */
-(function(){ const d=document.createElement("div"); d.textContent="v. 31/12 11:05"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
+(function(){ const d=document.createElement("div"); d.textContent="v. 31/12 11:20"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
 
 /* Avviso "nuova versione disponibile": compare solo se la versione online cambia davvero (2 controlli di fila uguali) */
 (function(){
