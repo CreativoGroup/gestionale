@@ -19026,7 +19026,7 @@ function renderDomini(){
       <div style="display:flex;gap:6px;flex-wrap:wrap;">${chip("attivi","Attivi")}${chip("scadenza","In scadenza")}${chip("fatturare","Da fatturare")}${chip("dismessi","Non si rinnovano")}${chip("tutti","Tutti")}</div>
       <input id="dominiSearchInput" placeholder="Cerca dominio o cliente…" value="${escapeHtml(dominiSearch)}" oninput="dominiSearch=this.value;dominiRenderKeepFocus()" style="max-width:260px;">
     </div>
-    <div class="table-wrap">
+    <div class="table-wrap" style="overflow-x:auto;">
       <table>
         <thead><tr><th>Dominio</th><th>Cliente</th><th>Scadenza</th><th>Stato</th><th>Costo SiteGround</th><th>Prezzo cliente</th><th></th></tr></thead>
         <tbody>
@@ -19034,7 +19034,7 @@ function renderDomini(){
             const st = dominiStato(x);
             const cl = x.clientId ? (state.clients||[]).find(c=>c.id===x.clientId) : null;
             return `<tr>
-              <td><a href="#" onclick="event.preventDefault();openDominioForm('${x.id}')" style="font-weight:700;">${escapeHtml(x.dominio)}</a><div class="lr-sub">${escapeHtml(x.tipo||"Dominio")}${x.rinnovoAuto?" · rinnovo automatico":""}</div></td>
+              <td><a href="#" onclick="event.preventDefault();openDominioForm('${x.id}')" style="font-weight:700;">${escapeHtml(x.dominio)}</a><div class="lr-sub">${escapeHtml(x.tipo||"Dominio")}${x.rinnovoAuto?" · rinnovo automatico":""}</div><div style="margin-top:6px;">${dominioBottoneMail(x)}</div></td>
               <td>${x.interno ? `<span style="color:var(--muted);font-weight:600;">Uso interno</span>` : cl ? `<a href="#" onclick="event.preventDefault();openClientHistory('${cl.id}')">${escapeHtml(clientDisplayName(cl))}</a>` : `<span style="color:var(--warn);">da collegare</span>`}</td>
               <td>${fmtDate(x.scadenza)}</td>
               <td><span style="font-weight:700;color:${st.color};">${st.label}</span>${x.daFatturare?`<div style="font-weight:700;color:var(--accent);font-size:12px;">● Da fatturare ${fmtMoney(x.daFatturareImporto ?? x.prezzo)}</div>`:""}${dominioAvvisoHTML(x)}</td>
@@ -19054,13 +19054,14 @@ function dominiRenderKeepFocus(){
   renderDomini();
   const n=document.getElementById("dominiSearchInput"); if(n){ n.focus(); if(pos!==null) n.setSelectionRange(pos,pos); }
 }
+function dominioBottoneMail(x){ return x.interno || x.dismesso ? "" : `<button class="btn btn-outline btn-sm" title="Chiedi al cliente se vuole rinnovare" onclick="dominioAvvisaCliente('${x.id}')">✉ Invia mail</button>`; }
 function dominiAzioniHTML(x, compact){
   const st = dominiStato(x);
   const b = [];
+  if(compact) b.push(dominioBottoneMail(x));
   if(!x.dismesso && (st.k==="scaduto"||st.k==="scadenza"||st.k==="senzaData"||compact!==true)) b.push(`<button class="btn btn-primary btn-sm" title="Ho rinnovato su SiteGround: sposta la scadenza di un anno" onclick="openDominioRinnovo('${x.id}')">↻ Rinnovato</button>`);
   if(x.daFatturare) b.push(`<button class="btn btn-outline btn-sm" title="Ho emesso la fattura al cliente" onclick="dominioFatturato('${x.id}')">✓ Fatturato</button>`);
   if(!compact){
-    if(!x.interno && !x.dismesso) b.push(`<button class="btn btn-outline btn-sm" title="Chiedi al cliente se vuole rinnovare" onclick="dominioAvvisaCliente('${x.id}')">✉ Invia mail</button>`);
     b.push(`<button class="btn btn-ghost btn-sm" title="Modifica" onclick="openDominioForm('${x.id}')">✎</button>`);
   }
   return `<div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;">${b.join("")}</div>`;
@@ -21107,7 +21108,7 @@ if("serviceWorker" in navigator){
 
 window.addEventListener("error",e=>{ try{ showToast("Errore: "+(e.message||"sconosciuto")); }catch(_){} });
 /* Etichetta versione (in basso a sinistra, piccola) per capire quale versione è aperta */
-(function(){ const d=document.createElement("div"); d.textContent="v. 30/12 19:10"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
+(function(){ const d=document.createElement("div"); d.textContent="v. 31/12 10:10"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
 
 /* Avviso "nuova versione disponibile": compare solo se la versione online cambia davvero (2 controlli di fila uguali) */
 (function(){
