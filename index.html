@@ -18762,8 +18762,8 @@ function eliminaPrezzarioVoce(id){
 /* ============ RINNOVI DOMINI (SiteGround) ============
    Domini e hosting pagati a SiteGround e poi rifatturati ai clienti.
    Ogni dominio ha: nome, cliente collegato, scadenza, costo SiteGround, prezzo al cliente.
-   "Rinnovato" sposta la scadenza di un anno e lo segna "da fatturare" (solo promemoria:
-   questi importi NON entrano mai in incassi, crediti o totali, perché si fattura con l'altro gestionale).
+   "Lavoro completato" sposta la scadenza di un anno e crea una scheda consegnata, che entra nei crediti aperti.
+   "Da fatturare" sposta la scadenza e resta solo un promemoria: NON entra in incassi, crediti o totali.
    I dati stanno nella tabella Supabase domini_rinnovi; se la tabella non c'è ancora restano su questo computer. */
 const DOMINI_TABLE = "domini_rinnovi";
 const DOMINI_LOCAL_KEY = "dominiRinnoviLocal";
@@ -19046,7 +19046,7 @@ function renderDomini(){
         </tbody>
       </table>
     </div>
-    <p class="helptext" style="margin-top:12px;">Gli importi dei domini non entrano mai negli incassi o nei crediti: si fatturano con l'altro gestionale. «Rinnovato» sposta la scadenza di un anno e lo mette tra i «da fatturare»; quando hai emesso la fattura premi «Fatturato».</p>
+    <p class="helptext" style="margin-top:12px;">«Lavoro completato» sposta la scadenza di un anno e mette l'importo nei crediti aperti del cliente; «Da fatturare» lo tiene come promemoria: quando hai emesso la fattura premi «Fatturato».</p>
   `;
 }
 function dominiRenderKeepFocus(){
@@ -19054,13 +19054,28 @@ function dominiRenderKeepFocus(){
   renderDomini();
   const n=document.getElementById("dominiSearchInput"); if(n){ n.focus(); if(pos!==null) n.setSelectionRange(pos,pos); }
 }
-function dominioBottoneMail(x){ return x.interno || x.dismesso ? "" : `<button class="btn btn-outline btn-sm" title="Chiedi al cliente se vuole rinnovare" onclick="dominioAvvisaCliente('${x.id}')">✉ Invia mail</button>`; }
+function dominioBottoneMail(x){
+  if(x.interno || x.dismesso) return "";
+  const a = dominioAvviso(x);
+  if(a && a.stato==="inviato") return `<button class="btn btn-outline btn-sm" style="border-color:var(--ok);color:var(--ok);" title="Inviata il ${escapeHtml(formatDateTimeIt(a.inviato_il))} a ${escapeHtml(a.email)} · clic per scrivere di nuovo" onclick="dominioAvvisaCliente('${x.id}')">✓ Mail inviata</button>`;
+  return `<button class="btn btn-outline btn-sm" title="Chiedi al cliente se vuole rinnovare" onclick="dominioAvvisaCliente('${x.id}')">✉ Invia mail</button>`;
+}
+/* Ci sono rinnovi già fatti e ancora da fatturare? */
+function dominioFattureSospese(x){ return (x.storico||[]).some(s=>!s.fatturato); }
 function dominiAzioniHTML(x, compact){
   const st = dominiStato(x);
+  /* spunta «da fatturare» messa a mano ma rinnovo ancora da fare: serve il tasto Da fatturare, non Fatturato */
+  const ancoraDaRinnovare = (st.k==="scaduto"||st.k==="scadenza") && !dominioFattureSospese(x);
   const b = [];
   if(compact) b.push(dominioBottoneMail(x));
-  if(!x.dismesso && (st.k==="scaduto"||st.k==="scadenza"||st.k==="senzaData"||compact!==true)) b.push(`<button class="btn btn-primary btn-sm" title="Ho rinnovato su SiteGround: sposta la scadenza di un anno" onclick="openDominioRinnovo('${x.id}')">↻ Rinnovato</button>`);
-  if(x.daFatturare) b.push(`<button class="btn btn-outline btn-sm" title="Ho emesso la fattura al cliente" onclick="dominioFatturato('${x.id}')">✓ Fatturato</button>`);
+  if(!x.dismesso && (st.k==="scaduto"||st.k==="scadenza"||st.k==="senzaData"||compact!==true)){
+    if(x.interno) b.push(`<button class="btn btn-primary btn-sm" title="Ho rinnovato su SiteGround: sposta la scadenza di un anno" onclick="openDominioRinnovo('${x.id}','')">↻ Rinnovato</button>`);
+    else {
+      b.push(`<button class="btn btn-primary btn-sm" title="Rinnovo fatto, senza fattura: l'importo va nei crediti aperti del cliente" onclick="openDominioRinnovo('${x.id}','credito')">✓ Lavoro completato</button>`);
+      if(!x.daFatturare || ancoraDaRinnovare) b.push(`<button class="btn btn-outline btn-sm" style="border-color:#C62828;color:#C62828;" title="Rinnovo fatto, il cliente vuole la fattura: resta come promemoria, fuori dai crediti" onclick="openDominioRinnovo('${x.id}','fattura')">Da fatturare</button>`);
+    }
+  }
+  if(x.daFatturare && !ancoraDaRinnovare) b.push(`<button class="btn btn-outline btn-sm" title="Ho emesso la fattura al cliente" onclick="dominioFatturato('${x.id}')">✓ Fatturato</button>`);
   if(!compact){
     b.push(`<button class="btn btn-ghost btn-sm" title="Modifica" onclick="openDominioForm('${x.id}')">✎</button>`);
   }
@@ -19109,7 +19124,7 @@ function openDominioForm(id){
     </div>
     ${storico.length ? `<h3 style="margin:16px 0 8px;font-size:15px;">Rinnovi fatti</h3>
       <div class="table-wrap"><table><thead><tr><th>Rinnovato il</th><th>Nuova scadenza</th><th>Costo</th><th>Prezzo</th><th>Fattura</th></tr></thead><tbody>
-      ${[...storico].reverse().map(s=>`<tr><td>${fmtDate(s.data)}</td><td>${fmtDate(s.nuovaScadenza)}</td><td>${fmtMoney(s.costo)}</td><td>${fmtMoney(s.prezzo)}</td><td>${s.fatturato?`✓ ${fmtDate(s.fatturatoIl)}`:"da fare"}</td></tr>`).join("")}
+      ${[...storico].reverse().map(s=>`<tr><td>${fmtDate(s.data)}</td><td>${fmtDate(s.nuovaScadenza)}</td><td>${fmtMoney(s.costo)}</td><td>${fmtMoney(s.prezzo)}</td><td>${s.credito?"nei crediti":s.fatturato?`✓ ${fmtDate(s.fatturatoIl)}`:"da fare"}</td></tr>`).join("")}
       </tbody></table></div>` : ""}
     <div class="form-actions" style="margin-top:18px;">
       <button class="btn btn-primary" onclick="salvaDominioForm('${x?x.id:""}')">Salva</button>
@@ -19162,40 +19177,67 @@ function eliminaDominio(id){
 }
 
 /* ---- Rinnovo ---- */
-function openDominioRinnovo(id){
+/* modo: "credito" = lavoro completato, crea una scheda consegnata che entra nei crediti aperti;
+         "fattura" = promemoria «da fatturare», fuori da ogni conto; "" = uso interno */
+function openDominioRinnovo(id, modo){
   const x = dominiFind(id); if(!x) return;
+  if(modo && !dominioCliente(x)){ openDominioForm(id); showToast("Prima collega il cliente a questo dominio"); return; }
   const nuova = dominiPiuUnAnno(x.scadenza || today());
+  const ultimo = (x.storico||[]).slice(-1)[0], gg = ultimo ? dominiGiorni(ultimo.data) : null;
+  const titolo = modo==="credito" ? "Lavoro completato" : modo==="fattura" ? "Da fatturare" : "Rinnovato";
   document.getElementById("modalBody").innerHTML = `
     <button class="close-x" onclick="closeModal()">×</button>
-    <h2 style="margin-bottom:6px;">Rinnovato: ${escapeHtml(x.dominio)}</h2>
-    <p style="color:var(--muted);margin:0 0 14px;">Cliente: <b>${x.interno?"uso interno":escapeHtml(x.clientId?clientName(x.clientId):"nessuno")}</b> · scadenza attuale ${fmtDate(x.scadenza)}</p>
+    <h2 style="margin-bottom:6px;">${titolo}: ${escapeHtml(x.dominio)}</h2>
+    <p style="color:var(--muted);margin:0 0 14px;">Cliente: <b>${x.interno?"uso interno":escapeHtml(clientName(x.clientId))}</b> · scadenza attuale ${fmtDate(x.scadenza)}</p>
+    ${gg!==null && gg>-90 ? `<p style="color:var(--warn);font-weight:700;margin:0 0 14px;">Attenzione: già rinnovato il ${fmtDate(ultimo.data)}. Se confermi, la scadenza si sposta di un altro anno.</p>` : ""}
     <div class="form-grid">
       <div class="field"><label>Nuova scadenza</label><input id="dr-scadenza" type="date" value="${nuova}"></div>
       <div class="field"><label>Pagato a SiteGround (€)</label><input id="dr-costo" type="number" min="0" step="0.01" value="${x.costo!==undefined?escapeHtml(String(x.costo)):""}"></div>
-      <div class="field"><label>Da fatturare al cliente (€)</label><input id="dr-prezzo" type="number" min="0" step="0.01" value="${x.prezzo!==undefined?escapeHtml(String(x.prezzo)):""}"></div>
-      <div class="field"><label>Da fatturare?</label><select id="dr-fatt"><option value="1" ${x.interno?"":"selected"}>Sì, va fatturato</option><option value="0" ${x.interno?"selected":""}>No (uso interno / già fatturato / gratis)</option></select></div>
+      ${modo ? `<div class="field"><label>${modo==="credito"?"Da incassare dal cliente (€) *":"Da fatturare al cliente (€) *"}</label><input id="dr-prezzo" type="number" min="0" step="0.01" value="${x.prezzo!==undefined?escapeHtml(String(x.prezzo)):""}"></div>` : ""}
     </div>
-    <p class="helptext" style="margin-top:10px;">L'importo resta solo come promemoria «da fatturare»: non entra negli incassi.</p>
+    <p class="helptext" style="margin-top:10px;">${modo==="credito" ? "L'importo va nei <b>Crediti aperti</b> del cliente: quando paga, registri lì il pagamento." : modo==="fattura" ? "L'importo resta come promemoria «da fatturare»: non entra nei crediti né negli incassi." : "Dominio vostro: si sposta solo la scadenza."}</p>
     <div class="form-actions" style="margin-top:14px;">
-      <button class="btn btn-primary" onclick="confermaDominioRinnovo('${x.id}')">Conferma rinnovo</button>
+      <button class="btn btn-primary" id="dr-conferma" onclick="confermaDominioRinnovo('${x.id}','${modo||""}')">Conferma</button>
       <button class="btn btn-outline" onclick="closeModal()">Annulla</button>
     </div>`;
   document.getElementById("modalBackdrop").classList.add("open");
 }
-async function confermaDominioRinnovo(id){
+async function confermaDominioRinnovo(id, modo){
   const x = dominiFind(id); if(!x) return;
+  const btn = document.getElementById("dr-conferma"); if(!btn || btn.disabled) return;
   const nuova = document.getElementById("dr-scadenza").value;
   if(!nuova){ showToast("Inserisci la nuova scadenza"); return; }
   const costo = Number(document.getElementById("dr-costo").value)||0;
-  const prezzo = Number(document.getElementById("dr-prezzo").value)||0;
-  const fatt = document.getElementById("dr-fatt").value==="1";
+  const prezzo = modo ? Number(document.getElementById("dr-prezzo").value)||0 : 0;
+  if(modo && prezzo<=0){ showToast("Inserisci l'importo per il cliente"); return; }
+  btn.disabled = true;
+  const riprova = ()=>{ btn.disabled = false; };
+  let orderId = "";
+  if(modo==="credito"){
+    /* Codice fisso per dominio e scadenza: se si riprova dopo un errore non nasce una seconda scheda */
+    orderId = `rinnovo-${x.id}-${x.scadenza||nuova}`;
+    if(!(state.orders||[]).some(o=>o.id===orderId)){
+      const riga = Object.assign(emptyRiga(true), {categoria:"Servizio", prodotto:`Rinnovo ${String(x.tipo||"Dominio").toLowerCase()} ${x.dominio} fino al ${fmtDate(nuova)}`, quantita:1, prezzoUnitario:prezzo, stato:"Completato"});
+      const o = mkOrder(orderId, x.clientId, `Rinnovo ${x.dominio}`, "", "Consegnato", today(), [riga]);
+      o.consegnatoIl = new Date().toISOString();
+      const saved = await upsertOneReturning("orders", o);
+      if(!saved){ riprova(); return; }
+      const i = state.orders.findIndex(k=>k.id===saved.id);
+      if(i>=0) state.orders[i] = saved; else state.orders.push(saved);
+    }
+  }
+  const sospeso = dominioFattureSospese(x); /* rinnovi precedenti ancora da fatturare */
   const upd = Object.assign({}, x, {
-    scadenza: nuova, costo, prezzo,
-    daFatturare: fatt ? true : !!x.daFatturare,
-    storico: [...(x.storico||[]), {data:today(), scadenzaPrecedente:x.scadenza||"", nuovaScadenza:nuova, costo, prezzo, fatturato:!fatt, fatturatoIl:fatt?"":today()}]
+    scadenza: nuova, costo,
+    daFatturare: modo==="fattura" ? true : modo==="credito" ? !!x.daFatturare && sospeso : !!x.daFatturare,
+    storico: [...(x.storico||[]), {data:today(), scadenzaPrecedente:x.scadenza||"", nuovaScadenza:nuova, costo, prezzo, fatturato:modo!=="fattura", fatturatoIl:modo==="fattura"?"":today(), credito:modo==="credito", orderId}]
   });
-  if(fatt) upd.daFatturareImporto = (x.daFatturare ? (Number(x.daFatturareImporto ?? x.prezzo)||0) : 0) + prezzo;
-  if(await saveDominio(upd)){ closeModal(); renderNav(); showToast(`Rinnovato fino al ${fmtDate(nuova)}`); }
+  if(modo) upd.prezzo = prezzo;
+  if(modo==="fattura") upd.daFatturareImporto = (x.daFatturare && sospeso ? (Number(x.daFatturareImporto ?? x.prezzo)||0) : 0) + prezzo;
+  if(!upd.daFatturare) delete upd.daFatturareImporto;
+  if(!await saveDominio(upd)){ dominiState = dominiState.map(d=>d.id===x.id?x:d); riprova(); return; }
+  closeModal(); renderCurrentView(); renderNav();
+  showToast(modo==="credito" ? `${fmtMoney(prezzo)} aggiunti ai crediti aperti` : modo==="fattura" ? "Segnato da fatturare" : `Rinnovato fino al ${fmtDate(nuova)}`);
 }
 async function dominioFatturato(id){
   const x = dominiFind(id); if(!x) return;
@@ -19264,7 +19306,7 @@ async function dominioInviaMail(id){
     btn.disabled = false; btn.textContent = "✉ Invia";
   }
   await loadDominiAvvisi();
-  if(currentView==="domini") renderDomini();
+  if(currentView==="domini" || currentView==="dashboard") renderCurrentView();
 }
 
 /* ---- Importazione dall'elenco SiteGround (copia-incolla o file CSV) ---- */
@@ -21108,7 +21150,7 @@ if("serviceWorker" in navigator){
 
 window.addEventListener("error",e=>{ try{ showToast("Errore: "+(e.message||"sconosciuto")); }catch(_){} });
 /* Etichetta versione (in basso a sinistra, piccola) per capire quale versione è aperta */
-(function(){ const d=document.createElement("div"); d.textContent="v. 31/12 10:45"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
+(function(){ const d=document.createElement("div"); d.textContent="v. 31/12 11:05"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
 
 /* Avviso "nuova versione disponibile": compare solo se la versione online cambia davvero (2 controlli di fila uguali) */
 (function(){
