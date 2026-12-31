@@ -18957,7 +18957,7 @@ function openDominiAvvisi(){
       <div class="field"><label>Giorni prima della scadenza</label><input id="da-giorni" type="number" min="1" max="60" value="${c.giorni}"></div>
       <div class="field" style="grid-column:1/-1;"><label>Oggetto</label><input id="da-oggetto" value="${escapeHtml(c.oggetto)}"></div>
       <div class="field" style="grid-column:1/-1;"><label>Testo</label><textarea id="da-testo" rows="14">${escapeHtml(c.testo)}</textarea>
-        <span class="helptext" style="margin:4px 0 0;">Le parole tra parentesi graffe si riempiono da sole: {saluto}, {dominio}, {scadenza}, {prezzo}. Se il prezzo non è inserito, la riga con {prezzo} non compare. Saluti e firma con logo si aggiungono da soli.</span></div>
+        <span class="helptext" style="margin:4px 0 0;">Le parole tra parentesi graffe si riempiono da sole: {saluto}, {dominio}, {scadenza}, {prezzo}. Se il prezzo non è inserito, la riga con {prezzo} non compare. La firma con logo e contatti si aggiunge da sola.</span></div>
     </div>
     <div class="form-actions" style="margin-top:14px;">
       <button class="btn btn-primary" onclick="dominiAvvisiSalvaForm(false)">Salva</button>
@@ -19224,7 +19224,7 @@ function dominioAvvisaCliente(id){
     ${a && a.stato!=="errore" ? `<p style="color:var(--warn);font-weight:700;margin:0 0 14px;">${a.stato==="inviato"?`Attenzione: già avvisato il ${escapeHtml(formatDateTimeIt(a.inviato_il))}.`:"Attenzione: un invio precedente è rimasto in dubbio, controlla nella posta inviata."}</p>` : ""}
     <div class="field"><label>Oggetto</label><input id="di-oggetto" value="${escapeHtml(dominioRiempiTesto(dominiAvvisiCfg.oggetto,x,cl))}"></div>
     <div class="field" style="margin-top:10px;"><label>Testo</label><textarea id="di-testo" rows="13">${escapeHtml(dominioRiempiTesto(dominiAvvisiCfg.testo,x,cl))}</textarea>
-      <span class="helptext" style="margin:4px 0 0;">Le modifiche valgono solo per questa mail. Saluti e firma con logo si aggiungono da soli.</span></div>
+      <span class="helptext" style="margin:4px 0 0;">Le modifiche valgono solo per questa mail. La firma con logo e contatti si aggiunge da sola.</span></div>
     <div class="form-actions" style="margin-top:14px;">
       <button class="btn btn-primary" id="di-invia" onclick="dominioInviaMail('${x.id}')">✉ ${a&&a.stato!=="errore"?"Invia di nuovo":"Invia"}</button>
       <button class="btn btn-outline" onclick="closeModal()">Annulla</button>
@@ -19251,7 +19251,7 @@ async function dominioInviaMail(id){
     const {data:sd} = await sb.auth.getSession();
     if(!sd?.session?.access_token) throw new Error("sessione scaduta, rientra nel gestionale");
     esitoCerto = false;
-    const r = await fetch(`${SUPABASE_URL}/functions/v1/gmail-send`,{method:"POST",headers:{"Authorization":`Bearer ${sd.session.access_token}`,"apikey":SUPABASE_KEY,"Content-Type":"application/json"},body:JSON.stringify({mode:"new",to,subject,bodyText,attachments:[]})});
+    const r = await fetch(`${SUPABASE_URL}/functions/v1/domini-avvisi`,{method:"POST",headers:{"Authorization":`Bearer ${sd.session.access_token}`,"apikey":SUPABASE_KEY,"Content-Type":"application/json"},body:JSON.stringify({azione:"invia",dominioId:x.id,to,subject,bodyText})});
     const d = await r.json().catch(()=>({}));
     if(!r.ok){ esitoCerto = true; throw new Error(d.error||d.message||`errore ${r.status}`); }
     const {error:e2} = await sb.from(T).update({stato:"inviato", inviato_il:new Date().toISOString()}).eq("id",riga.id);
@@ -21108,7 +21108,7 @@ if("serviceWorker" in navigator){
 
 window.addEventListener("error",e=>{ try{ showToast("Errore: "+(e.message||"sconosciuto")); }catch(_){} });
 /* Etichetta versione (in basso a sinistra, piccola) per capire quale versione è aperta */
-(function(){ const d=document.createElement("div"); d.textContent="v. 31/12 10:10"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
+(function(){ const d=document.createElement("div"); d.textContent="v. 31/12 10:45"; d.style.cssText="position:fixed;left:8px;bottom:4px;font:600 10px Inter,system-ui,sans-serif;color:#8a94a3;opacity:.75;z-index:50;pointer-events:none;"; window.addEventListener("load",()=>document.body.appendChild(d)); })();
 
 /* Avviso "nuova versione disponibile": compare solo se la versione online cambia davvero (2 controlli di fila uguali) */
 (function(){
